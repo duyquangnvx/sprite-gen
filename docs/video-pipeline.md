@@ -605,7 +605,8 @@ starts and ends on the first pose and a game plays it once and goes on from the 
 Outputs:
 
 - `cycle/frame-NNN.png` — the cycle frames, RGB under alpha 0 scrubbed, detached specks
-  below 1 % of the body erased.
+  below 1 % of the body erased. `--specks keep` keeps them, for a subject drawn with small parts apart
+  from it (a sticker's sparkle lines); `cut_args.specks` records which, and `specks_dropped` counts them.
 - `<name>.strip.png` + `<name>.strip.json` — a horizontal strip (union-cropped with 8 transparent
   columns on each side even where the subject reaches the frame's side edge, **no bottom
   pad** so feet meet the floor, bottom-aligned, ≤ 64 cells **and ≤ 32 000 px wide** because
