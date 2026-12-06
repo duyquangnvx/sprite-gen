@@ -253,6 +253,8 @@ OVERLAP_WRAP_OFF = "turned off (--overlap-wrap off)"
 # warn: a warning line, the loop kept; refuse: the loop fails.
 UNFIXED_MODES = ("warn", "refuse")
 SIZE_HOLD_MODES = ("auto", "off")
+SPECKS_DROP, SPECKS_KEEP = "drop", "keep"
+SPECKS_MODES = (SPECKS_DROP, SPECKS_KEEP)
 # Where `video-cycle-align` keeps the cut as filmed (sprite_gen/video/align.py). A new cut makes
 # the kept one stale, so writing the cycle removes it: an alignment after a re-cut (say, once RIFE
 # is installed and the jumps are repaired) reads the new cut, not the old one.
@@ -2673,6 +2675,7 @@ def _cut_loop(
     air_retime: str | None = None,
     meters_per_px: float | None = None,
     contacts: list[str] | None = None,
+    specks: str = SPECKS_DROP,
 ) -> dict[str, Any]:
     state = state.strip().lower() if state else state
     if state == effect.STATE:
@@ -2699,6 +2702,8 @@ def _cut_loop(
         raise SystemExit(f"video-loop: --steps {steps}: the cut holds {' or '.join(map(str, STEPS))} steps here")
     if size_hold not in SIZE_HOLD_MODES:
         raise SystemExit(f"video-loop: unknown --size-hold {size_hold!r}; expected one of {', '.join(SIZE_HOLD_MODES)}")
+    if specks not in SPECKS_MODES:
+        raise SystemExit(f"video-loop: unknown --specks {specks!r}; expected one of {', '.join(SPECKS_MODES)}")
     if repair not in REPAIR_MODES:
         raise SystemExit(f"video-loop: unknown --repair {repair!r}; expected one of {', '.join(REPAIR_MODES)}")
     if overlap_wrap not in OVERLAP_WRAP_MODES:
@@ -2809,7 +2814,7 @@ def _cut_loop(
                      "size_hold": size_hold, "steps": steps, "overlap_wrap": overlap_wrap, "wrap_blend": wrap_blend,
                      "unfixed": unfixed, "seam_pop_max": seam_pop_max, "view": view, "body_turn": body_turn,
                      "fill_held": fill_held, "out_fps": out_fps, "air_retime": air_retime, "meters_per_px": meters_per_px,
-                     "contacts": list(contacts) if contacts is not None else None},
+                     "contacts": list(contacts) if contacts is not None else None, "specks": specks},
     }
     if lead is not None:
         # `search_from`: the first clip frame the search read (0: the whole clip, or a cut the caller named).
@@ -3036,7 +3041,7 @@ def _cut_loop(
     out_dir = out_dir.expanduser().resolve()
     cycle_dir = out_dir / "cycle"
     frames: list[Image.Image] = []
-    scrubbed = specks = 0
+    scrubbed = dropped = 0
     # A walk or run cut for a `--body-height` has its frames' sizes read as filmed, for the standing height below.
     sized = body_height is not None and prof.gait
     cut_sizes = []
@@ -3049,8 +3054,9 @@ def _cut_loop(
         # the speck size, wherever it is: the outline's islands and a drawn shadow as well.
         if anchor not in MOTION_ANCHORS and cycle["kind"] != CYCLE_LIFETIME:
             scrubbed += _scrub(im)
-            im, d = drop_specks(im, alpha_over=16, diagonal=False, apart=0)
-            specks += d
+            if specks == SPECKS_DROP:
+                im, d = drop_specks(im, alpha_over=16, diagonal=False, apart=0)
+                dropped += d
         frames.append(im)
     # Each step of the cut as filmed, read for a picture shown again (held_fill.same_steps), and the step across a loop's
     # wrap (its last cell showing its first again): before an anchor moves each frame of a pair apart.
@@ -3664,7 +3670,7 @@ def _cut_loop(
         **({"seam_measurement": "not-applicable", "playback_indices": preview_indices} if single_play else {}),
         "seam_max": seam_max,
         "scrubbed_rgb_pixels": scrubbed,
-        "specks_dropped": specks,
+        "specks_dropped": dropped,
         Report.STRIP: {Report.STRIP_PATH: str(strip_path), **strip_meta},
         "gif": gif_report,
         "webp": webp_report,
@@ -3777,6 +3783,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="a contact the floor does not show (a hand on a wall the clip does not draw), over zero-based frames "
                              "of the clip, as inspect-motion's spans: hand=12:20 (repeatable). The ground is read off the floor; "
                              "the air is the frames that touch neither")
+    parser.add_argument("--specks", choices=SPECKS_MODES, default=SPECKS_DROP,
+                        help="drop (default): each cycle frame loses every loose piece under a hundredth of the body, "
+                             "wherever it lies; keep: loose pieces stay, for a subject drawn with parts apart from it "
+                             "(a sticker's sparkle lines). video-frames' cleanup of specks far from the body still runs. "
+                             "--anchor motion/motion-auto and --cycle lifetime never drop them")
     parser.add_argument("--name", default="loop", help="basename for strip/gif/webp outputs")
     parser.add_argument("--report", type=Path)
 
@@ -3803,6 +3814,7 @@ def run(**kwargs: object) -> int:
         fill_held=str(kwargs.get("fill_held") or "auto"), out_fps=kwargs.get("out_fps"),  # type: ignore[arg-type]
         air_retime=kwargs.get("air_retime"), meters_per_px=kwargs.get("meters_per_px"),  # type: ignore[arg-type]
         contacts=kwargs.get("contact"),  # type: ignore[arg-type]
+        specks=str(kwargs.get("specks") or SPECKS_DROP),
     )
     summary = {k: payload[k] for k in ("state", Report.FRAMES_TOTAL, "window", "cycle_seconds", "n_out", "delay_ms", "resampled_seam_ratio", "specks_dropped", "report")}
     summary["cycle"] = {k: payload[Report.CYCLE].get(k) for k in ("kind", "start", "length", "period_global", "ratio", "review_recommended", "half_period_guard", "fundamental")}
