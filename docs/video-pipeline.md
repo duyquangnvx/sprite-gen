@@ -317,6 +317,11 @@ the wrong hand. The exit code is 1 on a failure.
 Choose the key
 away from the subject's hues ([chroma-alpha.md](chroma-alpha.md)).
 
+Each keyed frame has its **specks** erased: pieces under a hundredth of the body and farther than a tenth
+of its height from it (`frames.drop_specks`). `--specks keep` leaves them, for a subject drawn with small
+parts apart from it (a sticker's sparkle lines); the report's `specks.mode` says which, and
+`specks.dropped` counts what went. A loop cut from such frames needs `video-loop --specks keep` too.
+
 The report also carries per-frame alpha coverage and an **edge-contact check**, read after the
 specks are gone: any opaque pixel in the top/left/right 4-pixel bands is contact. Each contact pixel is
 classified by its *raw* colour and the piece of the keyed frame it is in (its opaque pixels, corners
