@@ -1297,7 +1297,7 @@ def _validate_zps_ai(request: VideoRequest) -> int:
     if not zps_ai.DURATION_MIN <= seconds <= zps_ai.DURATION_MAX:
         raise SystemExit(f"{verb}: --duration must be {zps_ai.DURATION_MIN}..{zps_ai.DURATION_MAX} seconds, got {seconds}")
     if not request.prompt.strip():
-        raise SystemExit("video: empty prompt; pass --prompt or --prompt-file")
+        raise SystemExit(f"{verb}: empty prompt; pass --prompt or --prompt-file")
     if request.image is None and request.last_frame is None:
         raise SystemExit(f"{verb}: nothing to animate — pass --image and/or --last-frame")
     for flag, path in (("--image", request.image), ("--last-frame", request.last_frame)):
@@ -1306,11 +1306,18 @@ def _validate_zps_ai(request: VideoRequest) -> int:
     return seconds
 
 
+ZPS_AI_AUTH = "zps-ai CLI"
+
+
+def _zps_ai_work(out: Path) -> Path:
+    return out.with_name(f".{out.name}.zps-ai")
+
+
 def _zps_ai_unfinished(verb: str, stopped: zps_ai.JobUnfinished, *, out: Path) -> GenerationUnfinished:
     made = "the clip is made and may be billed" if stopped.made else "it may still finish and be billed"
     return GenerationUnfinished(
         f"{verb}: zps-ai job {stopped.uid} {stopped.said}; {made} — {_ask_again(stopped.uid, out, PROVIDER_ZPS_AI)}",
-        verb=verb, request_id=stopped.uid, auth_source="zps-ai CLI", model=None, out=out, polls=0, polls_refused=0,
+        verb=verb, request_id=stopped.uid, auth_source=ZPS_AI_AUTH, model=None, out=out, polls=0, polls_refused=0,
         polls_unanswered=0, last_http=None, last_status=None, last_error=stopped.said,
         elapsed_seconds=stopped.elapsed_seconds, downloads=1 if stopped.made else 0,
         provider=REPORT_PROVIDER[PROVIDER_ZPS_AI])
@@ -1318,7 +1325,7 @@ def _zps_ai_unfinished(verb: str, stopped: zps_ai.JobUnfinished, *, out: Path) -
 
 def _zps_ai_publish(verb: str, uid: str, out: Path, poll_timeout: float | None) -> zps_ai.Job:
     """Wait for job `uid`, publish its clip at `out` when it is an mp4, and clear the working folder."""
-    work = out.with_name(f".{out.name}.zps-ai")
+    work = _zps_ai_work(out)
     try:
         job = zps_ai.wait(uid, work=work, timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout,
                           who=verb)
@@ -1329,7 +1336,7 @@ def _zps_ai_publish(verb: str, uid: str, out: Path, poll_timeout: float | None) 
             uid, f"finished, but its download brought {len(job.data)} bytes that are not an mp4 (no ftyp box)",
             made=True, elapsed_seconds=job.elapsed_seconds), out=out)
     _publish_clip(job.data, out)
-    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(work)
     return job
 
 
@@ -1338,16 +1345,17 @@ def _generate_zps_ai(request: VideoRequest, *, poll_timeout: float | None = None
     seconds = _validate_zps_ai(request)
     out = request.out.expanduser().resolve()
     image, last_frame = _resolved(request.image), _resolved(request.last_frame)
-    short_side = zps_ai.SHORT_SIDE[request.resolution or "720p"]
+    resolution = request.resolution or zps_ai.RESOLUTION_DEFAULT
+    short_side = zps_ai.SHORT_SIDE[resolution]
     uid = zps_ai.submit(request.prompt, first=image, last=last_frame, duration=seconds, short_side=short_side,
-                        work=out.with_name(f".{out.name}.zps-ai"), who=verb)
+                        work=_zps_ai_work(out), who=verb)
     job = _zps_ai_publish(verb, uid, out, poll_timeout)
     inputs = {role: str(path) for role, path in (("image", image), ("last_frame", last_frame)) if path is not None}
     return VideoResult(
-        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source="zps-ai CLI",
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=ZPS_AI_AUTH,
         elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=seconds, image=image, prompt=request.prompt,
-        resolution=request.resolution or "720p", mode=request.mode, inputs=inputs,
-        extra={"seed": job.seed, "short_side": short_side}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
+        resolution=resolution, mode=request.mode, inputs=inputs,
+        extra={"seed": job.seed, "seed_unread": job.seed_unread, "short_side": short_side}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
     )
 
 
@@ -1356,9 +1364,9 @@ def _resume_zps_ai(uid: str, out: Path, *, poll_timeout: float | None = None) ->
     out = out.expanduser().resolve()
     job = _zps_ai_publish(verb, uid, out, poll_timeout)
     return VideoResult(
-        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source="zps-ai CLI",
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=ZPS_AI_AUTH,
         elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=None, mode=MODE_RESUME,
-        extra={"seed": job.seed}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
+        extra={"seed": job.seed, "seed_unread": job.seed_unread}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
     )
 
 
@@ -1391,7 +1399,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--facing", choices=FACINGS, default="right", help="with --direction side: required direction (default right)")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --direction side: record only (none, default), or opt into mirror")
     parser.add_argument("--image", type=Path, help="the still to animate / the first frame (PNG/JPEG/WebP)")
-    parser.add_argument("--last-frame", type=Path, help=f"pin the closing frame ({DEFAULT_MODEL} only); alone or with --image")
+    parser.add_argument("--last-frame", type=Path, help=f"pin the closing frame ({DEFAULT_MODEL} or zps-ai); alone or with --image")
     parser.add_argument(
         "--reference", dest="reference_images", action="append", type=Path, default=None, metavar="IMAGE",
         help=f"reference image, repeatable up to {REFERENCE_MAX}; refer to them in the prompt as <IMAGE_0>, <IMAGE_1>, … "
@@ -1400,9 +1408,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     _add_prompt_and_report(parser)
     parser.add_argument("--duration", type=int, default=None,
                         help=f"seconds; grok {DURATION_MIN}..{DURATION_MAX} (default {GROK_DURATION_DEFAULT}); "
-                             "higgsfield: the model's own range and default (seedance_2_0_mini 4..15)")
+                             "higgsfield: the model's own range and default (seedance_2_0_mini 4..15); "
+                             f"zps-ai {zps_ai.DURATION_MIN}..{zps_ai.DURATION_MAX} (default {zps_ai.DURATION_DEFAULT})")
     parser.add_argument("--resolution", choices=RESOLUTIONS, default=None,
-                        help=f"grok default {GROK_RESOLUTION_DEFAULT}; higgsfield: the model's own default")
+                        help=f"grok default {GROK_RESOLUTION_DEFAULT}; higgsfield: the model's own default; "
+                             f"zps-ai {' or '.join(zps_ai.SHORT_SIDE)} (default {zps_ai.RESOLUTION_DEFAULT})")
     parser.add_argument("--aspect-ratio", choices=ASPECT_RATIOS, default=None, help="default: the still's own ratio")
     parser.add_argument("--model", default=None,
                         help=f"grok default {DEFAULT_MODEL}; higgsfield: a CLI job type (`higgsfield model list "
