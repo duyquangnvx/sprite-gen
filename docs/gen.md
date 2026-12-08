@@ -435,19 +435,22 @@ portal URL.
 
 - A prompt alone is an `image /send` job; with `--ref` it is an `image /send-reference` job,
   the references as image 1, image 2, ... in order, so a prompt names them that way.
-- `--aspect-ratio` (any `W:H`) and `--resolution` are sent as a width and height in sixteens:
-  the tier is the side of a square (`1k` 1024, `1.5k` 1408, `2k` 2048) and the ratio keeps its
-  area, so `16:9` at `1k` is 1360x768. With neither, nothing is sent: the service draws 1024
-  square, or at image 1's ratio with references. A `--resolution` without a ratio keeps image
-  1's ratio, or square. A side outside 256..4096 is refused.
-- `--model` and `--quality` are refused: the portal runs one model and has no quality.
+- `--aspect-ratio` (any `W:H`) is sent as a width and height in sixteens at the area of the
+  service's own 1024 square, so `16:9` is 1360x768. Without it nothing is sent: the service
+  draws 1024 square, or at image 1's ratio with references. A side outside 256..4096 is refused.
+- `--model`, `--quality` and `--resolution` are refused: the portal runs one model, has no
+  quality, and sizes in pixels, not grok's tiers. For a bigger picture, upscale the one you
+  keep (`zps-ai guide upscale`).
+- `--transparent` is `chroma`: the prompt names the key background, as for grok.
 - A job is queued, then waited for and downloaded (`zps-ai jobs wait`), as a clip is. A wait
   past `SPRITE_GEN_GEN_TIMEOUT_SECONDS` stops as a gen-timeout naming the uid and
-  `zps-ai jobs wait <uid> --download`, which fetches the picture without buying another.
+  `zps-ai jobs wait <uid> --download`, which fetches the picture without buying another. A
+  job the portal finished whose download could not be read stops with the same line, not as
+  a timeout.
 - The report's `extra` holds `auth_source` (`zps-ai CLI`), `job_id`, `seed` (`seed_unread`
   says why when `zps-ai jobs show` could not give it) and the `width` and `height` sent.
-- No vision: the facing check (`--facing` with `--ref`) and `logo`'s text check are refused,
-  naming codex, grok and openai.
+- No vision: the facing check (`--facing` with `--ref`) is refused before the job, naming
+  codex, grok and openai, and `logo` marks its text check `unverified`.
 
 Each picture spends one turn of a quota the whole company shares: send one job per picture
 asked for (`zps-ai guide image`).
@@ -558,7 +561,7 @@ sprite-gen gen \
   [--white-check CHECK.png] \
   [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios; zps-ai any W:H
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
-  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it; zps-ai the side of a square
+  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
   [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call; zps-ai refuses it
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
   [--direction side|front|back|front_diagonal|back_diagonal [--facing right|left]] # add the engine's view sentence
@@ -604,7 +607,7 @@ capability, declared in its adapter:
 | `openai` | `auto` `low` `medium` `high` `xhigh` `max` | refused — a gpt-image `size` comes from `--aspect-ratio` |
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
 | `antigravity` | refused — `generate_image` has none | refused |
-| `zps-ai` | refused — the portal has none | `1k` `1.5k` `2k`, sent as the side of a square at `--aspect-ratio` |
+| `zps-ai` | refused — the portal has none | refused — a size comes from `--aspect-ratio` |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
