@@ -1,6 +1,6 @@
-# `sprite-gen video` — image to video with your own Grok or Higgsfield login (engine SSoT)
+# `sprite-gen video` — image to video with your own Grok, Higgsfield or zps-ai login (engine SSoT)
 
-> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine, or Higgsfield with `--provider higgsfield`, with the user's own credential · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine, or Higgsfield with `--provider higgsfield`, or ZPS's AI portal with `--provider zps-ai`, with the user's own credential · Index: [docs/README.md](README.md)
 
 `sprite-gen video` animates one still into a short mp4 through **Grok Imagine**
 (xAI `POST /v1/videos/generations`). It is the video counterpart of
@@ -13,7 +13,8 @@ prompt (`video-edit`) and **asks again** for a generation a run left unfinished,
 by its `request_id` (`video-resume`).
 
 `--provider higgsfield` makes `video` and `video-resume` clips on Higgsfield instead
-([Higgsfield](#higgsfield)); everything else on this page is Grok's. `--provider antigravity`
+([Higgsfield](#higgsfield)), and `--provider zps-ai` on ZPS's AI portal ([zps-ai](#zps-ai)); everything else on
+this page is Grok's. `--provider antigravity`
 is refused: Antigravity makes pictures only ([gen](gen.md#antigravity--the-agy-cli-login)).
 
 No credential is shipped with this repository. You bring your own, in one of two
@@ -134,6 +135,42 @@ still uses `--still-provider`. The set's clips default to 3 s (an attack 2 s), w
 Seedance Mini refuses before anything is bought, so give `--duration 4` or a model
 that takes shorter clips.
 
+## zps-ai
+
+`--provider zps-ai` makes the clip on ZPS's AI portal (MiniMax-H3, its first/last-frame
+job `video /send-fl`) through the `zps-ai` CLI and its own login: install it and run
+`zps-ai login` once (`zps-ai doctor` checks both; `ZPS_AI_TOKEN`, read by the CLI itself,
+works too). sprite-gen reads no token and calls no portal URL. Clips from this service are
+for non-commercial use: the animation cut from one may ship in a game, the clip itself may
+not (`zps-ai guide video`, Non-commercial).
+
+| Flag | On zps-ai |
+|---|---|
+| `--image` | `first_frame`, `<Picture 1>` in the prompt |
+| `--last-frame` | `last_frame`, `<Picture 2>` (`<Picture 1>` alone) |
+| `--duration` | 1..15 s, default 5 |
+| `--resolution` | `720p` (default) sends nothing: the model's own 768 px short side; `480p` sends 480. `1080p` is refused |
+| `--reference`, `--model`, `--aspect-ratio`, `--audio`, `--direction side` | refused before anything is sent: the job takes no reference, the portal runs one model, the clip keeps the first picture's ratio, sprite-gen asks for no sound, and the facing check is Grok's |
+
+- The prompt is sent in the model's FL format: the line aligning the pictures with the
+  clip's seconds, `integrated_multimodal_description: [Shot 1] <the prompt>` with a
+  sentence tying it to the pictures, `overall_soundscape: N/A` and
+  `non_diegetic_music: N/A`.
+- A clip is two CLI calls: `zps-ai call video /send-fl ... --json` queues the job and
+  names its uid, `zps-ai jobs wait <uid> --download` waits and downloads the mp4. Both
+  run in `.<out name>.zps-ai/` beside `--out`, removed once the clip is published.
+- A job the portal says ended in `error` or `cancelled` ends the run with its error. A
+  wait cut short (the poll timeout, `SPRITE_GEN_VIDEO_TIMEOUT_SECONDS`, or the CLI
+  failing while the job runs) or a download that is not an mp4 is
+  [unfinished](#an-unfinished-generation): the line names
+  `sprite-gen video-resume --provider zps-ai --request-id <uid> --out ...`, which waits
+  for that job again and buys nothing.
+- The report's `provider` is `zps-ai`, `request_id` the job's uid, `auth_source`
+  `zps-ai CLI`, and `extra` the job's `seed` and the `short_side` sent.
+
+`video-set --video-provider zps-ai` makes every clip of the set this way. The side
+view's facing is still checked on Grok, and the mid-step redraw uses `--still-provider`.
+
 ## CLI
 
 ### `sprite-gen video` — generations (image-to-video, first/last frame, references)
@@ -145,7 +182,7 @@ sprite-gen video \
   [--reference a.png --reference b.png …] \   # 1..7 references; name them in the prompt as <IMAGE_0>, <IMAGE_1>, …
   --prompt "Camera locked. Gentle idle sway, tail flick." \   # or --prompt-file
   --out clip.mp4 \
-  [--provider grok|higgsfield]       # default grok ([Higgsfield](#higgsfield))
+  [--provider grok|higgsfield|zps-ai]  # default grok ([Higgsfield](#higgsfield), [zps-ai](#zps-ai))
   [--duration 6]                     # 1..15 seconds (default 6; higgsfield: the model's own)
   [--resolution 720p]                # 480p | 720p | 1080p (default 720p; 1080p is refused with --reference; higgsfield: the model's own)
   [--aspect-ratio 1:1]               # 1:1 16:9 9:16 4:3 3:4 3:2 2:3 (default: the still's ratio)
@@ -189,7 +226,7 @@ sprite-gen video-edit \
 ```bash
 sprite-gen video-resume \
   --request-id <id> \                  # the request_id an unfinished run named
-  [--provider grok|higgsfield] \       # the provider it was made on (the unfinished line names it)
+  [--provider grok|higgsfield|zps-ai] \  # the provider it was made on (the unfinished line names it)
   --out clip.mp4 \
   [--report clip.report.json]
 ```

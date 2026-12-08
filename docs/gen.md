@@ -463,6 +463,11 @@ fragment, or the call stops naming the variable.
 | Anthropic | `SPRITE_GEN_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `pixel-draw` messages, Message Batches, a batch's results file |
 | Higgsfield | `SPRITE_GEN_HIGGSFIELD_BASE_URL` | `https://api.higgsfield.ai` | on its API key only: `gen --provider higgsfield` and `video --provider higgsfield` uploads, requests and polls, `video-resume --provider higgsfield` polls, the result's download |
 
+A gateway that speaks a provider's API takes that provider's calls this way. ZPS's AI portal speaks OpenAI's
+Images API: `SPRITE_GEN_OPENAI_BASE_URL` set to the image route `zps-ai guide image` names and `OPENAI_API_KEY` to a
+token from the portal's Tokens page make `gen --provider openai` draw there. Its clips speak no provider's API here, so
+they go through its CLI instead ([`video --provider zps-ai`](video.md#zps-ai)).
+
 The value is the API root with its version path, as the default is (Higgsfield's has none): a request for
 `/images/generations` goes to `<value>/images/generations` with the same method,
 headers and body it would have sent to the provider. The verbs that run others as
