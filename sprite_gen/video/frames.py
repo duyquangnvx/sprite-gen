@@ -51,6 +51,8 @@ than `SPECK_APART` of the body's height from it. Its pixels are every opaque one
 check reads), corners joining them. Near the body, small detached pieces are the subject's own
 and stay: the outline's loose pixels one transparent pixel off, a shadow drawn under a shoe, a
 shoe's part the matte cut loose. How many each frame lost is in its report row (`specks`).
+`--specks keep` leaves every speck, for a subject drawn with small parts apart from it (a sticker's
+sparkle lines).
 
 A **plate** painted into the canvas (`video-canvas --prop-plate`, a low wall for the subject to clear) is taken out of
 every keyed frame of a run that passed: `--prop-plate` names that canvas's report, whose box is where the plate is
@@ -118,6 +120,8 @@ REFUSED_SUFFIX = ".refused"  # keyed/ of a refused run: keyed.refused/
 SPECK_MIN_FRACTION = 0.01
 SPECK_MIN_PX = 8
 SPECK_APART = 0.1
+SPECKS_DROP, SPECKS_KEEP = "drop", "keep"
+SPECKS_MODES = (SPECKS_DROP, SPECKS_KEEP)
 # Edge decontamination (`sprite_gen.frames.decontam`). A decoded frame's chroma is blurred by
 # 4:2:0 while its luma is not, so frames use the video fit. One palette serves the whole clip,
 # learned on the first frame, so the colours an edge may take cannot change between frames, and
@@ -486,6 +490,7 @@ def key_frames(
     decontam: str = DECONTAM_DEFAULT,
     alpha_mode: str = "chroma",
     plate: dict[str, Any] | None = None,
+    specks: str = SPECKS_DROP,
 ) -> dict[str, Any]:
     """Key `raw_files` into `keyed_dir` and read their edges; the report. The frames are keyed in a working folder
     beside it and handed over as `keyed_dir` when the run passes; a run that does not pass leaves them as
@@ -513,7 +518,7 @@ def key_frames(
                 return plate_mod.not_subject(found[k], size)
         report = (effect.key_frames(raw_files, work) if alpha_mode == "brightness" else
                   _key_chroma(raw_files, work, key=key, check_edges=check_edges, spill=spill, allow_subject=allow_subject,
-                              decontam=decontam, not_subject=not_subject))
+                              decontam=decontam, not_subject=not_subject, specks=specks))
         if found is not None:
             report["prop_plate"] = plate_mod.erase([work / f.name for f in raw_files], raw_files, found, plate)
     except BaseException:
@@ -528,7 +533,8 @@ def key_frames(
 
 
 def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges: bool, spill: str, allow_subject: bool,
-                decontam: str, not_subject: Callable[[int], np.ndarray | None] | None = None) -> dict[str, Any]:
+                decontam: str, not_subject: Callable[[int], np.ndarray | None] | None = None,
+                specks: str = SPECKS_DROP) -> dict[str, Any]:
     # `not_subject(k)`: the pixels of frame k that are not the subject's (a prop plate's place), which the edge pass's
     # palette is learned without on the frame it is learned on
     clip_palette: dict[str, Any] | None = None
@@ -552,7 +558,7 @@ def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges
             "frames": len(rows),
             "alpha_zero_pct_min": min(r["alpha_zero_pct"] for r in rows),
             "alpha_zero_pct_max": max(r["alpha_zero_pct"] for r in rows),
-            "specks": {"dropped": sum(r["specks"] for r in rows), "frames": sum(1 for r in rows if r["specks"]),
+            "specks": {"mode": specks, "dropped": sum(r["specks"] for r in rows), "frames": sum(1 for r in rows if r["specks"]),
                        "min_fraction": SPECK_MIN_FRACTION, "min_px": SPECK_MIN_PX, "apart": SPECK_APART},
             "edge_contacts": contacts,
             "edge_policy": policy,
@@ -592,13 +598,13 @@ def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges
                        measure_unrecognised=False, refuse_empty=False)
         image = Image.open(dst).convert("RGBA")
         # The specks go before anything reads the frame: the edge band, the coverage, the loop.
-        image, specks = drop_specks(image)
-        if specks:
+        image, dropped = drop_specks(image) if specks == SPECKS_DROP else (image, 0)
+        if dropped:
             image.save(dst)
         hist = image.getchannel("A").histogram()
         w, h = image.size
         alpha_zero_pct = round(100 * hist[0] / (w * h), 2)
-        row = {"frame": src.name, "alpha_zero_pct": alpha_zero_pct, "route": stats.get("route"), "specks": specks}
+        row = {"frame": src.name, "alpha_zero_pct": alpha_zero_pct, "route": stats.get("route"), "specks": dropped}
         if decontam != OFF:
             done = stats["decontam"]
             if done.get("applied"):
@@ -726,8 +732,10 @@ def _edge_contact_message(contacts: list[dict[str, Any]]) -> str:
     return message
 
 
-def run_frames(clip: Path, out_dir: Path, *, key: str, allow_edge_contact: bool, report_path: Path | None, spill: str = "small", reference: Path | None = None, allow_subject_edge_contact: bool = False, decontam: str = DECONTAM_DEFAULT, source_manifest: Path | None = None, alpha_mode: str = "chroma", prop_plate: Path | None = None) -> dict[str, Any]:
+def run_frames(clip: Path, out_dir: Path, *, key: str, allow_edge_contact: bool, report_path: Path | None, spill: str = "small", reference: Path | None = None, allow_subject_edge_contact: bool = False, decontam: str = DECONTAM_DEFAULT, source_manifest: Path | None = None, alpha_mode: str = "chroma", prop_plate: Path | None = None, specks: str = SPECKS_DROP) -> dict[str, Any]:
     from . import effect
+    if specks not in SPECKS_MODES:
+        raise SystemExit(f"video-frames: unknown --specks {specks!r}; expected one of {', '.join(SPECKS_MODES)}")
     if alpha_mode not in effect.ALPHA_MODES:
         raise SystemExit(f"video-frames: unknown --alpha-mode {alpha_mode!r}")
     if alpha_mode == "brightness" and decontam == PALETTE:
@@ -764,7 +772,7 @@ def run_frames(clip: Path, out_dir: Path, *, key: str, allow_edge_contact: bool,
     files = extract(clip, raw_dir, meta["stream_index"])
     head = {"kind": REPORT_KIND, "clip": str(clip), "out_dir": str(out_dir), "raw_dir": str(raw_dir)}
     try:
-        report = key_frames(files, keyed_dir, key=key, check_edges=not allow_edge_contact, spill=decision["mode"], allow_subject=allow_subject_edge_contact, decontam=decontam, alpha_mode=alpha_mode, plate=plate)
+        report = key_frames(files, keyed_dir, key=key, check_edges=not allow_edge_contact, spill=decision["mode"], allow_subject=allow_subject_edge_contact, decontam=decontam, alpha_mode=alpha_mode, plate=plate, specks=specks)
     except KeyingRefused as refused:
         # The run's record, written whatever it found: the frames it keyed are in `refused_dir`, and nothing is handed over.
         payload = {**head, "status": "refused", "error": str(refused), "keyed_dir": None, "refused_dir": str(refused_dir(keyed_dir)),
@@ -803,6 +811,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--spill", choices=SPILL_MODES, default="small", help="small: correct only small key-tinted clusters (default); full: every key tint in the subject is spill; auto: decide from --reference")
     parser.add_argument("--reference", type=Path, help="the still the clip was made from (required by --spill auto)")
     parser.add_argument("--prop-plate", type=Path, help="the `video-canvas --report` of a canvas painted with --prop-plate: the plate is searched for from the box it holds, found in each frame where the camera carried it or the subject turned it, and erased from every keyed frame (the subject crossing in front of it stays); the report's `prop_plate` says where it was and what went, a row a frame")
+    parser.add_argument("--specks", choices=SPECKS_MODES, default=SPECKS_DROP, help="drop (default): erase each keyed frame's small pieces far from the body; keep: leave them (a sticker's sparkle lines); the report's specks.mode says which")
     parser.add_argument("--decontam", choices=DECONTAM_MODES, default=DECONTAM_DEFAULT, help="auto (default): re-explain key-tinted edges with the subject's own colours (one palette per clip, video fit) where it applies, the reason recorded where not (a white key, a subject with no interior; brightness alpha is off); palette: the same, failing where it cannot run; off: the matte as is")
 
 
@@ -812,7 +821,8 @@ def run(**kwargs: object) -> int:
                          spill=str(kwargs.get("spill") or "small"), reference=kwargs.get("reference"),  # type: ignore[arg-type]
                          allow_subject_edge_contact=bool(kwargs.get("allow_subject_edge_contact")),
                          decontam=str(kwargs.get("decontam") or DECONTAM_DEFAULT), source_manifest=kwargs.get("source_manifest"),
-                         alpha_mode=str(kwargs.get("alpha_mode") or "chroma"), prop_plate=kwargs.get("prop_plate"))  # type: ignore[arg-type]
+                         alpha_mode=str(kwargs.get("alpha_mode") or "chroma"), prop_plate=kwargs.get("prop_plate"),
+                         specks=str(kwargs.get("specks") or SPECKS_DROP))  # type: ignore[arg-type]
     summary = {k: payload[k] for k in ("clip", "keyed_dir", "width", "height", "fps", "frames", "codec", "pix_fmt", "audio_streams", "alpha_zero_pct_min", "alpha_zero_pct_max", "edge_contacts", "edge_policy", "spill", "report") + (("prop_plate",) if "prop_plate" in payload else ())}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     line = decontam_warning(payload["decontam"])

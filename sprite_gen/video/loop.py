@@ -64,7 +64,7 @@ from sprite_gen.video import repair as repair_mod
 from sprite_gen.video import rife as rife_mod
 from sprite_gen.video.interpolation_quality import ghost_screen
 from sprite_gen.video import evidence as evidence_mod
-from sprite_gen.video.frames import drop_specks
+from sprite_gen.video.frames import SPECKS_DROP, SPECKS_MODES, drop_specks
 from sprite_gen.util.console import utf8_streams
 from sprite_gen.video import wrap_blend as wrap_blend_mod
 from sprite_gen.video.loop_vocab import (ANCHOR_BODY, ANCHOR_FEET, ANCHOR_MOTION, ANCHOR_MOTION_AUTO, ANCHOR_NONE,
@@ -253,8 +253,6 @@ OVERLAP_WRAP_OFF = "turned off (--overlap-wrap off)"
 # warn: a warning line, the loop kept; refuse: the loop fails.
 UNFIXED_MODES = ("warn", "refuse")
 SIZE_HOLD_MODES = ("auto", "off")
-SPECKS_DROP, SPECKS_KEEP = "drop", "keep"
-SPECKS_MODES = (SPECKS_DROP, SPECKS_KEEP)
 # Where `video-cycle-align` keeps the cut as filmed (sprite_gen/video/align.py). A new cut makes
 # the kept one stale, so writing the cycle removes it: an alignment after a re-cut (say, once RIFE
 # is installed and the jumps are repaired) reads the new cut, not the old one.
