@@ -109,7 +109,7 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     # video-prompt writes for the clip model `video` runs on its default provider, grok; `video`'s own `--model` has
     # no one default, it is its provider's (grok's is filled in when the run is built, a higgsfield model its own).
     assert video_prompt["--model"]["default"] == "grok-imagine-video-1.5" and "default" not in video["--model"]
-    assert video["--provider"] == {"name": "--provider", "default": "grok", "choices": ["grok", "higgsfield"]}
+    assert video["--provider"] == {"name": "--provider", "default": "grok", "choices": ["grok", "higgsfield", "zps-ai"]}
     assert _document()["verbs"]["video-sway"]["exclusive"] == [{"one_of": ["--loop-dir", "--frames"], "required": True}]
     rife = _document()["verbs"]["rife"]
     assert rife["args"] == [] and list(rife["commands"]) == ["install"]
