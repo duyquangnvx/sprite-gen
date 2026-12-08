@@ -23,6 +23,7 @@ running its own CLI from another program
 | `openai` | direct Images `/v1/images/generations` or `/v1/images/edits` | `OPENAI_API_KEY` | **billed per call** — for servers and SaaS | inline base64 decoded and published as a verified PNG | **`native`** — `background: transparent` returns a real alpha channel |
 | `higgsfield` | the official `higgsfield` CLI, or without its login the REST API (`POST /<model>`) | `higgsfield auth login` (preferred) or `HF_API_KEY_ID` + `HF_API_KEY_SECRET` / `HF_CREDENTIALS` | your Higgsfield subscription credits; prepaid API credit, **billed per call**, only on the key route | the finished job's file, downloaded and published as a verified PNG | `chroma` — one answer for every model it runs; generate on a key and matte it out |
 | `antigravity` | the official `agy` CLI's `image-generator` subagent (`generate_image`) | the `agy` login, nothing else | your Antigravity plan's quota | the file the subagent's session record names, inside the call's own conversation folder, published as a verified PNG | `chroma` — it saves a JPEG; generate on a key and matte it out |
+| `zps-ai` | ZPS's AI portal through the `zps-ai` CLI (`image /send`, `/send-reference`) | the `zps-ai` login, nothing else | the company's shared image quota | the finished job's file, downloaded and published as a verified PNG | `chroma` — generate on a key and matte it out |
 
 The strategy is declared **once**, on the adapter (`Provider.transparency`), and is
 the only place that says what a backend can do. See
@@ -58,15 +59,15 @@ If you are one person generating sprites, use `codex` or `grok`. `higgsfield` ru
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
 hard default and the guided flow does not offer it; `--provider higgsfield` or
-`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` is chosen the same way, and
-runs on its login only ([Antigravity](#antigravity--the-agy-cli-login)).
+`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` and `zps-ai` are chosen the same way, and
+run on their logins only ([Antigravity](#antigravity--the-agy-cli-login), [zps-ai](#zps-ai--the-zps-ai-cli-login)).
 
 ## Default provider selection
 
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield` or `antigravity`) — the user override.
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield`, `antigravity` or `zps-ai`) — the user override.
    An unknown value fails loud.
 2. **`codex`** — the hard default (GPT `image_gen`).
 
@@ -425,6 +426,32 @@ conversation's id, and the report holds no agy path.
 `video-resume` and `video-set --video-provider` refuse `antigravity`, naming grok and
 higgsfield.
 
+## zps-ai — the `zps-ai` CLI login
+
+`sprite-gen gen --provider zps-ai` → `ZpsAiProvider` → `sprite_gen/gen/zps_ai.py`, the module
+[`video --provider zps-ai`](video.md#zps-ai) runs its clips through. Install the CLI and run
+`zps-ai login` once (`zps-ai doctor` checks both); sprite-gen reads no token and calls no
+portal URL.
+
+- A prompt alone is an `image /send` job; with `--ref` it is an `image /send-reference` job,
+  the references as image 1, image 2, ... in order, so a prompt names them that way.
+- `--aspect-ratio` (any `W:H`) and `--resolution` are sent as a width and height in sixteens:
+  the tier is the side of a square (`1k` 1024, `1.5k` 1408, `2k` 2048) and the ratio keeps its
+  area, so `16:9` at `1k` is 1360x768. With neither, nothing is sent: the service draws 1024
+  square, or at image 1's ratio with references. A `--resolution` without a ratio keeps image
+  1's ratio, or square. A side outside 256..4096 is refused.
+- `--model` and `--quality` are refused: the portal runs one model and has no quality.
+- A job is queued, then waited for and downloaded (`zps-ai jobs wait`), as a clip is. A wait
+  past `SPRITE_GEN_GEN_TIMEOUT_SECONDS` stops as a gen-timeout naming the uid and
+  `zps-ai jobs wait <uid> --download`, which fetches the picture without buying another.
+- The report's `extra` holds `auth_source` (`zps-ai CLI`), `job_id`, `seed` (`seed_unread`
+  says why when `zps-ai jobs show` could not give it) and the `width` and `height` sent.
+- No vision: the facing check (`--facing` with `--ref`) and `logo`'s text check are refused,
+  naming codex, grok and openai.
+
+Each picture spends one turn of a quota the whole company shares: send one job per picture
+asked for (`zps-ai guide image`).
+
 ### What the Antigravity provider reuses and what it adds
 
 | Reused from the engine | For |
@@ -463,11 +490,6 @@ fragment, or the call stops naming the variable.
 | Anthropic | `SPRITE_GEN_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `pixel-draw` messages, Message Batches, a batch's results file |
 | Higgsfield | `SPRITE_GEN_HIGGSFIELD_BASE_URL` | `https://api.higgsfield.ai` | on its API key only: `gen --provider higgsfield` and `video --provider higgsfield` uploads, requests and polls, `video-resume --provider higgsfield` polls, the result's download |
 
-A gateway that speaks a provider's API takes that provider's calls this way. ZPS's AI portal speaks OpenAI's
-Images API: `SPRITE_GEN_OPENAI_BASE_URL` set to the image route `zps-ai guide image` names and `OPENAI_API_KEY` to a
-token from the portal's Tokens page make `gen --provider openai` draw there. Its clips speak no provider's API here, so
-they go through its CLI instead ([`video --provider zps-ai`](video.md#zps-ai)).
-
 The value is the API root with its version path, as the default is (Higgsfield's has none): a request for
 `/images/generations` goes to `<value>/images/generations` with the same method,
 headers and body it would have sent to the provider. The verbs that run others as
@@ -486,7 +508,7 @@ the provider's API forwards these too, so a sandbox with no network of its own n
 nothing else. Without the variable the URL is fetched where it points, as before.
 
 The variables reach the engine's own calls. A subscription login (`codex`, `claude`,
-`agy`, the `higgsfield` CLI) runs in its own binary on its own network and does not read them; with
+`agy`, the `higgsfield` CLI, `zps-ai`) runs in its own binary on its own network and does not read them; with
 `SPRITE_GEN_LOGINS=off` none is used ([below](#subscription-logins-off)). The one
 place that builds these URLs is `sprite_gen/gen/address.py`, and no other module
 names a provider's address (`tests/gen/test_provider_address.py`).
@@ -507,6 +529,7 @@ the order as before; any other value stops the call naming the variable.
 | codex (`gen --provider codex`, its vision checks) | `codex login status`, then `codex exec` | not usable: `codex login status` is not run; a default codex [asks, or runs what you chose](#when-codex-cannot-run--ask-or-what-you-chose), naming `SPRITE_GEN_LOGINS=off`; `--provider codex` stops |
 | Higgsfield (`gen` / `video` / `video-resume --provider higgsfield`) | `higgsfield account status` first; `HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS` only without a login | the key; `higgsfield` is not run |
 | Antigravity (`gen --provider antigravity`) | `agy models`, then `agy -p` | not usable: `agy` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
+| zps-ai (`gen` / `video` / `video-resume --provider zps-ai`) | `zps-ai` and its login | not usable: `zps-ai` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
 | OpenAI (`gen --provider openai`) | the key; it has no login | the same |
 
 Each key keeps its own rule either way: set but empty is refused naming it, and a
@@ -527,16 +550,16 @@ Anthropic transport of `pixel-draw` (docs/pixel-draw.md), and Higgsfield on its 
 
 ```bash
 sprite-gen gen \
-  [--provider codex|grok|openai|higgsfield|antigravity] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
+  [--provider codex|grok|openai|higgsfield|antigravity|zps-ai] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
   --prompt "…"            # or --prompt-file PROMPT.txt
   --out DEST.png \
-  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three
+  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three, zps-ai as image 1, image 2, ...
   [--transparent [--alpha-mode auto|native|chroma] [--chroma-key magenta|green]] \
   [--white-check CHECK.png] \
-  [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios
+  [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios; zps-ai any W:H
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
-  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
-  [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call
+  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it; zps-ai the side of a square
+  [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call; zps-ai refuses it
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
   [--direction side|front|back|front_diagonal|back_diagonal [--facing right|left]] # add the engine's view sentence
   [--handed "the black smartwatch=left wrist" ...]  # with --direction: where an item on one side is in that view
@@ -581,6 +604,7 @@ capability, declared in its adapter:
 | `openai` | `auto` `low` `medium` `high` `xhigh` `max` | refused — a gpt-image `size` comes from `--aspect-ratio` |
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
 | `antigravity` | refused — `generate_image` has none | refused |
+| `zps-ai` | refused — the portal has none | `1k` `1.5k` `2k`, sent as the side of a square at `--aspect-ratio` |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
@@ -601,7 +625,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
 | `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
-| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
+| `chroma` | `grok`, `higgsfield`, `antigravity` and `zps-ai` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:
