@@ -260,3 +260,11 @@ def test_extend_and_edit_stay_grok_s(cli, verb, tmp_path):
     with pytest.raises(SystemExit, match="grok"):
         verb(provider="zps-ai", video=clip, prompt="x", out=tmp_path / "o.mp4")
     assert cli.calls == []
+
+
+def test_with_subscription_logins_off_no_zps_ai_cli_is_run(cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("SPRITE_GEN_LOGINS", "off")
+
+    with pytest.raises(SystemExit, match="SPRITE_GEN_LOGINS=off"):
+        video.generate_video(_request(tmp_path))
+    assert cli.calls == []

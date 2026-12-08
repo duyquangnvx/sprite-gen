@@ -16,7 +16,7 @@ from PIL import Image
 
 from sprite_gen import cli, gen
 from sprite_gen.gen import zps_ai
-from sprite_gen.gen.base import PROVIDER_ZPS_AI
+from sprite_gen.gen.base import PROVIDER_ZPS_AI, GenTimeoutError
 
 UID = "fedcba9876543210fedcba9876543210"
 SEED = 777
@@ -35,6 +35,7 @@ class FakeCli:
         self.calls: list[list[str]] = []
         self.prompts: list[str] = []
         self.wait_times_out = False
+        self.wait_lists_nothing = False
 
     def __call__(self, argv: list[str], *, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
         args = argv[1:]
@@ -46,6 +47,8 @@ class FakeCli:
         if args[:2] == ["jobs", "wait"]:
             if self.wait_times_out:
                 raise subprocess.TimeoutExpired(argv, timeout)
+            if self.wait_lists_nothing:
+                return subprocess.CompletedProcess(argv, 0, "[]", "")
             folder = Path(args[args.index("-o") + 1])
             folder.mkdir(parents=True, exist_ok=True)
             picture = folder / f"image-{UID[:8]}-out0.png"
@@ -95,16 +98,13 @@ def test_references_go_in_order_to_a_reference_job(cli_fake, tmp_path):
     assert [a for a in sent if a.startswith("images[]@=")] == [f"images[]@={r.resolve()}" for r in refs]
 
 
-@pytest.mark.parametrize("aspect_ratio, resolution, size", [
-    ("16:9", None, (1360, 768)),
-    ("9:16", None, (768, 1360)),
-    ("1:1", "2k", (2048, 2048)),
-    (None, "1.5k", (1408, 1408)),
+@pytest.mark.parametrize("aspect_ratio, size", [
+    ("16:9", (1360, 768)),
+    ("9:16", (768, 1360)),
+    ("1:1", (1024, 1024)),
 ])
-def test_an_aspect_ratio_or_a_resolution_is_sent_as_a_size_in_sixteens(cli_fake, tmp_path, aspect_ratio, resolution,
-                                                                       size):
-    gen.generate_image(PROVIDER_ZPS_AI, "a slime", tmp_path / "out.png", aspect_ratio=aspect_ratio,
-                       resolution=resolution)
+def test_an_aspect_ratio_is_sent_as_a_size_in_sixteens(cli_fake, tmp_path, aspect_ratio, size):
+    gen.generate_image(PROVIDER_ZPS_AI, "a slime", tmp_path / "out.png", aspect_ratio=aspect_ratio)
 
     sent = cli_fake.sent()
     assert f"width:={size[0]}" in sent and f"height:={size[1]}" in sent
@@ -114,6 +114,8 @@ def test_an_aspect_ratio_or_a_resolution_is_sent_as_a_size_in_sixteens(cli_fake,
     ({"quality": "high"}, "--quality"),
     ({"model": "flux"}, "--model"),
     ({"aspect_ratio": "wide"}, "--aspect-ratio"),
+    ({"aspect_ratio": "1:20"}, "256"),
+    ({"resolution": "2k"}, "--resolution"),
     ({"transparent": True, "alpha_mode": "native"}, "native"),
 ])
 def test_what_the_service_cannot_take_is_refused_before_anything_is_sent(cli_fake, tmp_path, kwargs, said):
@@ -125,9 +127,18 @@ def test_what_the_service_cannot_take_is_refused_before_anything_is_sent(cli_fak
 def test_a_job_this_run_stopped_waiting_for_is_named_with_how_to_download_it(cli_fake, tmp_path):
     cli_fake.wait_times_out = True
 
-    with pytest.raises(SystemExit, match=f"zps-ai jobs wait {UID} --download"):
+    with pytest.raises(GenTimeoutError, match=f"zps-ai jobs wait {UID} --download"):
         gen.generate_image(PROVIDER_ZPS_AI, "a slime", tmp_path / "out.png")
     assert not (tmp_path / "out.png").exists()
+
+
+def test_a_finished_job_whose_download_cannot_be_read_is_named_not_timed_out(cli_fake, tmp_path):
+    cli_fake.wait_lists_nothing = True
+
+    with pytest.raises(SystemExit, match=f"zps-ai jobs wait {UID} --download") as stopped:
+        gen.generate_image(PROVIDER_ZPS_AI, "a slime", tmp_path / "out.png")
+    assert not isinstance(stopped.value, GenTimeoutError)
+    assert "finished" in str(stopped.value)
 
 
 def test_the_cli_gen_flag_takes_zps_ai(cli_fake, tmp_path, capsys):
