@@ -128,3 +128,51 @@ def test_tool_defaults_to_record_only(monkeypatch, tmp_path):
     monkeypatch.setattr(batch, "run_set", run_set)
     assert batch.run(base=[f"side={FIXTURE}"], out_dir=tmp_path) == 0
     assert seen[0]["facing_fix"] == "none"
+
+
+def _filmed(image, prompt, out, report, **kw):
+    out.write_bytes(b"test-video")
+    report.write_text(json.dumps({"prompt": prompt}))
+    return 0
+
+
+def test_a_skipped_facing_check_films_the_side_still_as_given_and_asks_grok_nothing(tmp_path, offline, monkeypatch):
+    def no_vision(*a, **kw):
+        pytest.fail("--facing-check skip must not ask Grok")
+    monkeypatch.setattr(batch.facing_mod.vision, "grok_inspect", no_vision)
+
+    result = batch.run_set(bases={"side": FIXTURE}, states=["attack"], root=tmp_path, character=None, duration=3,
+                           resolution="720p", key="green", concurrency=1, force=False, gap=0, facing="right",
+                           facing_check="skip", video_runner=_filmed)
+
+    assert result["ok"] == 1 and result["facing_check"] == "skip"
+    facing = result["items"][0]["facing"]
+    assert facing["check"] == "skip" and facing["action"] == "none" and facing["requested"] == "right"
+    assert (tmp_path / "side.facing.png").read_bytes() == FIXTURE.read_bytes()
+
+
+def test_a_skipped_facing_check_cannot_mirror(tmp_path, offline):
+    with pytest.raises(SystemExit, match="--facing-fix mirror"):
+        batch.run_set(bases={"side": FIXTURE}, states=["attack"], root=tmp_path, character=None, duration=3,
+                      resolution="720p", key="green", concurrency=1, force=False, gap=0, facing_fix="mirror",
+                      facing_check="skip", video_runner=_filmed)
+
+
+def test_a_canvas_cut_without_the_check_is_not_reused_as_checked(tmp_path, offline):
+    options = dict(item="side-attack", direction="side", state="attack", base=FIXTURE, root=tmp_path, character=None,
+                   duration=3, resolution="720p", key="green", force=False, gap=0, video_runner=_filmed)
+    assert batch.run_item(**options, facing_check="skip")["ok"]
+
+    result = batch.run_item(**options)
+    assert not result["ok"] and "--force" in result["error"]
+
+
+def test_cli_threads_the_facing_check_into_set(monkeypatch, tmp_path):
+    seen = []
+    def run_set(**kw):
+        seen.append(kw)
+        return {"failed": []}
+    monkeypatch.setattr(batch, "run_set", run_set)
+    assert batch.main(["--base", f"side={FIXTURE}", "--states", "attack", "--out-dir", str(tmp_path),
+                       "--facing-check", "skip"]) == 0
+    assert seen[0]["facing_check"] == "skip"
