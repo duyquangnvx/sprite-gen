@@ -8,8 +8,9 @@ All notable public changes to `sprite-gen` are recorded here. Versions track the
 
 ### Video loop
 
-- **New: `video-loop --specks drop|keep` (default `drop`).** `drop` erases every loose piece under a hundredth of the body from each cycle frame, as before. `keep` leaves them, for a subject drawn with small parts apart from it, such as a sticker's sparkle lines, which `drop` erased in most frames. The report's `cut_args.specks` records the mode, so `video-cycle-align` cuts again the same way. `video-frames`' cleanup of specks far from the body is unchanged.
-- Tests: new `tests/video/test_loop_specks.py` covering the default erasing a small piece apart from the body, `keep` leaving it in every cycle frame, and an unknown mode refused.
+- **New: `video-loop --specks drop|keep` (default `drop`).** `drop` erases every loose piece under a hundredth of the body from each cycle frame, as before. `keep` leaves them, for a subject drawn with small parts apart from it, such as a sticker's sparkle lines, which `drop` erased in most frames. The report's `cut_args.specks` records the mode, so `video-cycle-align` cuts again the same way.
+- **New: `video-frames --specks drop|keep` (default `drop`).** `drop` erases each keyed frame's pieces under a hundredth of the body and far from it, as before. `keep` leaves them, so a sticker's sparkle lines drawn apart from the body reach `video-loop --specks keep` at all. The report's `specks.mode` records the mode.
+- Tests: new `tests/video/test_loop_specks.py` and `tests/video/test_frames_specks.py` covering the default erasing a small piece apart from the body, `keep` leaving it in every frame, and an unknown mode refused.
 
 ### Codex accounts
 
