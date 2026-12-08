@@ -173,7 +173,10 @@ not (`zps-ai guide video`, Non-commercial).
 
 `video-set --video-provider zps-ai` makes every clip of the set this way, and
 `--still-provider zps-ai` draws its mid-step redraw there too ([gen](gen.md#zps-ai--the-zps-ai-cli-login)).
-The side view's facing is still checked on Grok.
+The side view's facing is checked on Grok before its clips unless `--facing-check skip` is
+given: then the still is filmed as given, so look that it faces `--facing` yourself, and
+the item's `facing` report says `"check": "skip"`. A canvas cut one way is not reused the
+other (`--force`), and `skip` refuses `--facing-fix mirror`, which needs the check's answer.
 
 ## CLI
 
