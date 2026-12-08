@@ -166,7 +166,10 @@ not (`zps-ai guide video`, Non-commercial).
   `sprite-gen video-resume --provider zps-ai --request-id <uid> --out ...`, which waits
   for that job again and buys nothing.
 - The report's `provider` is `zps-ai`, `request_id` the job's uid, `auth_source`
-  `zps-ai CLI`, and `extra` the job's `seed` and the `short_side` sent.
+  `zps-ai CLI`, and `extra` the job's `seed` and the `short_side` sent. A seed `zps-ai jobs show`
+  could not read is `null`, with the reason in `seed_unread`; the clip is published all the same.
+- A send that gets no answer within 360 s ends the run without a uid: the job may be queued,
+  so find it in `zps-ai jobs` and resume it rather than sending it again.
 
 `video-set --video-provider zps-ai` makes every clip of the set this way. The side
 view's facing is still checked on Grok, and the mid-step redraw uses `--still-provider`.
