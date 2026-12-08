@@ -832,7 +832,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint; on codex and "
                         "antigravity the driver, the model of the session that calls the picture tool "
                         "(antigravity: one `agy models` lists); zps-ai runs one model and refuses it")
-    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; zps-ai takes any W:H, sent as a width and height in sixteens)")
+    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; zps-ai takes any W:H, sent as a width and height in sixteens at the area of its 1024 square)")
     parser.add_argument(
         "--quality",
         choices=QUALITIES,
@@ -854,7 +854,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "output size tier, priced together with --quality: grok Imagine's "
             "1k / 1.5k / 2k (tier names, not pixel counts — 1.5k renders 1408px at 1:1). "
             "Omitted = the provider's own default (grok: 1k). higgsfield sends it to a "
-            "model that declares that tier, and zps-ai sends it as the side of a square at --aspect-ratio. openai sizes from "
+            "model that declares that tier. openai and zps-ai size from "
             "--aspect-ratio, and codex and antigravity have no size to set, so they "
             "refuse this flag instead of ignoring it"
         ),
