@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ZPS's AI portal through its `zps-ai` CLI: MiniMax-H3 first/last-frame clips (`video /send-fl`) for `video --provider zps-ai`.
+"""ZPS's AI portal through its `zps-ai` CLI: MiniMax-H3 first/last-frame clips (`video /send-fl`) for
+`video --provider zps-ai`, and pictures (`image /send`, `/send-reference`) for `gen --provider zps-ai`.
 
 The CLI is the user's own login (`zps-ai login`, or `ZPS_AI_TOKEN` it reads itself): sprite-gen reads no token and
-calls no portal URL. A clip is two calls, so a run cut short can come back to its job without buying it again:
-`zps-ai call video /send-fl ... --json` queues the job and answers its uid, then `zps-ai jobs wait <uid> --download`
-waits for it and downloads the mp4. `video-resume --provider zps-ai --request-id <uid>` runs the second call alone.
+calls no portal URL. A job is two calls, so a run cut short can come back to its job without buying it again:
+`zps-ai call <service> <path> ... --json` queues the job and answers its uid, then `zps-ai jobs wait <uid> --download`
+waits for it and downloads the result. `video-resume --provider zps-ai --request-id <uid>` runs the second call alone.
 
 The prompt goes in the format the model was trained on (`zps-ai guide video`, "FL"): the line aligning the pictures
 with the clip's timeline, then `integrated_multimodal_description`, `overall_soundscape` and `non_diegetic_music`.
@@ -13,6 +14,7 @@ with the clip's timeline, then `integrated_multimodal_description`, `overall_sou
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import time
@@ -20,10 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from PIL import Image
+
 from . import refusal
-from .base import provider_binary, provider_subprocess_env
+from .base import LOGINS_OFF, logins_on, provider_binary, provider_subprocess_env
 
 BINARY = "zps-ai"
+AUTH_SOURCE = "zps-ai CLI"
 INSTALL = ("install the zps-ai CLI and sign in (`zps-ai login`; check with `zps-ai doctor`): "
            "https://zps-ai-console.zingplay.com/cli/install.sh")
 # What the service takes (`zps-ai docs video /send-fl`, read 2026-12-08): whole seconds 1..15, default 5; the short
@@ -33,6 +38,12 @@ RESOLUTION_DEFAULT = "720p"
 SHORT_SIDE = {RESOLUTION_DEFAULT: None, "480p": 480}
 SUBMIT_TIMEOUT_SECONDS = 360  # above the CLI's own 300 s wait for an answer, so its error comes first
 SHOW_TIMEOUT_SECONDS = 60
+# A picture's size (`zps-ai guide image`): each side 256..4096 and a multiple of 16. The tiers of `--resolution` are
+# the side of a square, as on grok (1.5k is 1408 px at 1:1).
+IMAGE_SIDE = {"1k": 1024, "1.5k": 1408, "2k": 2048}
+IMAGE_SIDE_DEFAULT = "1k"
+IMAGE_SIZE_STEP = 16
+IMAGE_SIDE_MIN, IMAGE_SIDE_MAX = 256, 4096
 FAILED = frozenset({"error", "cancelled"})
 
 Pictures = Literal["first", "last", "first-last"]
@@ -72,6 +83,8 @@ def _spawn(argv: list[str], *, env: dict[str, str], timeout: float) -> subproces
 
 
 def _cli(args: list[str], *, timeout: float, who: str) -> subprocess.CompletedProcess[str]:
+    if not logins_on():
+        raise SystemExit(f"{who}: {LOGINS_OFF}, and zps-ai runs on its CLI login only; `zps-ai` is not run")
     try:
         return _spawn([provider_binary(BINARY), *args], env=provider_subprocess_env(), timeout=timeout)
     except FileNotFoundError:
@@ -103,29 +116,18 @@ def fl_prompt(prompt: str, *, pictures: Pictures, duration: int) -> str:
             "overall_soundscape: N/A\n\nnon_diegetic_music: N/A\n")
 
 
-def submit(prompt: str, *, first: Path | None, last: Path | None, duration: int, short_side: int | None,
-           work: Path, who: str) -> str:
-    """Queue one FL job and answer its uid."""
-    if first is None and last is None:
-        raise ValueError("zps_ai.submit needs a first or a last frame")
-    pictures: Pictures = "first-last" if first and last else "first" if first else "last"
+def _queue(service: str, path: str, items: list[str], *, prompt: str, work: Path, then: str, who: str) -> str:
+    """Queue one job of `service` at `path` with `items` and `prompt` (sent from a file, so a prompt that starts with
+    `-` stays a value), and answer its uid. `then` says what to do with a job that may be queued unnamed."""
     work.mkdir(parents=True, exist_ok=True)
     prompt_file = work / "prompt.txt"
-    prompt_file.write_text(fl_prompt(prompt, pictures=pictures, duration=duration), encoding="utf-8")
-    args = ["call", "video", "/send-fl"]
-    if first is not None:
-        args.append(f"first_frame@={first}")
-    if last is not None:
-        args.append(f"last_frame@={last}")
-    args += [f"duration:={duration}", f"prompt=@{prompt_file}"]
-    if short_side is not None:
-        args.append(f"resolution:={short_side}")
+    prompt_file.write_text(prompt, encoding="utf-8")
     try:
-        done = _cli([*args, "--json"], timeout=SUBMIT_TIMEOUT_SECONDS, who=who)
+        done = _cli(["call", service, path, *items, f"prompt=@{prompt_file}", "--json"],
+                    timeout=SUBMIT_TIMEOUT_SECONDS, who=who)
     except subprocess.TimeoutExpired:
         raise SystemExit(f"{who}: zps-ai did not answer within {SUBMIT_TIMEOUT_SECONDS} s, so a job may be queued and "
-                         "billed: find its uid in `zps-ai jobs` and run `sprite-gen video-resume --provider zps-ai "
-                         "--request-id <uid> --out ...` instead of sending it again") from None
+                         f"billed: find its uid in `zps-ai jobs` and {then} instead of sending it again") from None
     if done.returncode != 0:
         raise SystemExit(f"{who}: zps-ai refused the clip: {_said(done)}")
     try:
@@ -136,6 +138,63 @@ def submit(prompt: str, *, first: Path | None, last: Path | None, duration: int,
     if not isinstance(uid, str) or not uid:
         raise SystemExit(f"{who}: zps-ai answered a job uid that is not one: {uid!r} (see `zps-ai jobs`)")
     return uid
+
+
+def submit_clip(prompt: str, *, first: Path | None, last: Path | None, duration: int, short_side: int | None,
+                work: Path, who: str) -> str:
+    """Queue one FL clip job and answer its uid."""
+    if first is None and last is None:
+        raise ValueError("zps_ai.submit_clip needs a first or a last frame")
+    pictures: Pictures = "first-last" if first and last else "first" if first else "last"
+    items = [*([f"first_frame@={first}"] if first is not None else []),
+             *([f"last_frame@={last}"] if last is not None else []),
+             f"duration:={duration}",
+             *([f"resolution:={short_side}"] if short_side is not None else [])]
+    return _queue("video", "/send-fl", items, prompt=fl_prompt(prompt, pictures=pictures, duration=duration),
+                  work=work, then="run `sprite-gen video-resume --provider zps-ai --request-id <uid> --out ...`",
+                  who=who)
+
+
+def image_size(aspect_ratio: str | None, resolution: str | None, *, first_ref: Path | None,
+               who: str) -> tuple[int, int] | None:
+    """The width and height a picture is asked for, or None for the service's own (1024 square, or image 1's ratio
+    with references). A ratio not given with a resolution is image 1's, or square without one."""
+    if aspect_ratio is None and resolution is None:
+        return None
+    if aspect_ratio is not None:
+        ratio = _ratio(aspect_ratio, who=who)
+    elif first_ref is not None:
+        with Image.open(first_ref) as image:
+            ratio = image.width / image.height
+    else:
+        ratio = 1.0
+    side = IMAGE_SIDE[resolution or IMAGE_SIDE_DEFAULT]
+    size = (_sixteens(side * math.sqrt(ratio)), _sixteens(side / math.sqrt(ratio)))
+    if not all(IMAGE_SIDE_MIN <= length <= IMAGE_SIDE_MAX for length in size):
+        raise SystemExit(f"{who}: --aspect-ratio {aspect_ratio} at {resolution or IMAGE_SIDE_DEFAULT} asks for "
+                         f"{size[0]}x{size[1]}; zps-ai takes {IMAGE_SIDE_MIN}..{IMAGE_SIDE_MAX} px a side")
+    return size
+
+
+def _ratio(aspect_ratio: str, *, who: str) -> float:
+    width, _, height = aspect_ratio.partition(":")
+    if not (width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0):
+        raise SystemExit(f"{who}: --aspect-ratio must be W:H in whole numbers, e.g. 16:9, not {aspect_ratio!r}")
+    return int(width) / int(height)
+
+
+def _sixteens(length: float) -> int:
+    return round(length / IMAGE_SIZE_STEP) * IMAGE_SIZE_STEP
+
+
+def submit_image(prompt: str, *, refs: list[Path], size: tuple[int, int] | None, work: Path, who: str) -> str:
+    """Queue one picture job, a reference job when `refs` are given (image 1, image 2, ... in order), and answer
+    its uid."""
+    items = [f"images[]@={ref}" for ref in refs]
+    if size is not None:
+        items += [f"width:={size[0]}", f"height:={size[1]}"]
+    return _queue("image", "/send-reference" if refs else "/send", items, prompt=prompt, work=work,
+                  then="download it with `zps-ai jobs wait <uid> --download`", who=who)
 
 
 def _show(uid: str, *, who: str) -> Shown | str:

@@ -5,8 +5,9 @@ Single source of truth for provider-backed image generation: codex (`image_gen`,
 the ChatGPT login; an API-key login bills per call and says so), grok (Imagine, the
 Grok login; XAI_API_KEY only without one, billed per call and said), openai
 (Images REST, OPENAI_API_KEY), higgsfield (the `higgsfield` CLI login; its REST
-API key only without one, billed per call and said; `higgsfield_provider`) and
-antigravity (the `agy` CLI login, nothing else; `antigravity_provider`).
+API key only without one, billed per call and said; `higgsfield_provider`),
+antigravity (the `agy` CLI login, nothing else; `antigravity_provider`) and zps-ai
+(the `zps-ai` CLI login, nothing else; `zps_ai_provider`).
 One call = prompt (+ optional refs) -> one verified raw PNG, with an optional
 deterministic transparent chroma post-process. The general `image-gen` skill is a
 thin shuttle over `sprite-gen gen`.
@@ -36,7 +37,7 @@ not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `lo
 provider above reads no cloud sign-in and calls no cloud.
 
 CLI:
-    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity --prompt "..." --out DEST.png
+    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|zps-ai --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
@@ -78,6 +79,7 @@ from .base import (
     PROVIDER_GROK,
     PROVIDER_HIGGSFIELD,
     PROVIDER_OPENAI,
+    PROVIDER_ZPS_AI,
     QUALITIES,
     RESOLUTIONS,
     TRANSPARENCY_CHROMA,
@@ -97,9 +99,10 @@ from .codex_provider import CodexProvider
 from .grok_provider import GrokProvider
 from .higgsfield_provider import HiggsfieldProvider
 from .openai_provider import OpenAIProvider
+from .zps_ai_provider import ZpsAiProvider
 from sprite_gen.util.console import utf8_streams
 
-PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY)
+PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY, PROVIDER_ZPS_AI)
 # `--alpha-mode`: `auto` reads the provider's declared strategy (the SSoT);
 # `native` / `chroma` force one. Forcing `native` on a chroma-only provider fails
 # loud — a strategy the backend cannot execute is not a fallback candidate.
@@ -244,6 +247,8 @@ def _make_provider(name: str, *, keep_session: bool):
         return HiggsfieldProvider()
     if name == PROVIDER_ANTIGRAVITY:
         return AntigravityProvider(keep_session=keep_session)
+    if name == PROVIDER_ZPS_AI:
+        return ZpsAiProvider()
     raise SystemExit(f"gen: unknown provider {name!r}; expected one of {', '.join(PROVIDERS)}")
 
 
@@ -814,7 +819,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "codex and grok run on a subscription login; openai is for servers and SaaS "
             "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
             "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call; "
-            "antigravity runs on the `agy` CLI login only. "
+            "antigravity runs on the `agy` CLI login only, and zps-ai on the `zps-ai` CLI login only. "
             f"{PROVIDER_CLOUD} is none of these: the opt-in SpriteGen cloud draws the still on the credits of "
             "`sprite-gen login` (docs/cloud.md), only when named here and never as a default"
         ),
@@ -826,8 +831,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", help="the provider's model; on higgsfield a CLI job type (`higgsfield model list "
                         "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint; on codex and "
                         "antigravity the driver, the model of the session that calls the picture tool "
-                        "(antigravity: one `agy models` lists)")
-    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9)")
+                        "(antigravity: one `agy models` lists); zps-ai runs one model and refuses it")
+    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; zps-ai takes any W:H, sent as a width and height in sixteens)")
     parser.add_argument(
         "--quality",
         choices=QUALITIES,
@@ -836,7 +841,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "rendering effort billed for this image; openai carries the whole range "
             "(low..max, auto = the model decides) and grok takes low / medium / auto; "
             "higgsfield sends it to a model that declares it (gpt_image_2_6: the whole range); "
-            "codex and antigravity have none. "
+            "codex, antigravity and zps-ai have none. "
             "Omitted = the provider's own default. A provider that cannot honour the "
             "level fails instead of downgrading it"
         ),
@@ -849,7 +854,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "output size tier, priced together with --quality: grok Imagine's "
             "1k / 1.5k / 2k (tier names, not pixel counts — 1.5k renders 1408px at 1:1). "
             "Omitted = the provider's own default (grok: 1k). higgsfield sends it to a "
-            "model that declares that tier. openai sizes from "
+            "model that declares that tier, and zps-ai sends it as the side of a square at --aspect-ratio. openai sizes from "
             "--aspect-ratio, and codex and antigravity have no size to set, so they "
             "refuse this flag instead of ignoring it"
         ),
@@ -860,7 +865,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "publish a transparent RGBA PNG using the provider's transparency strategy: "
             "codex asks image_gen for real alpha and openai asks for background=transparent (native), "
-            "grok, higgsfield and antigravity are keyed out of a chroma background"
+            "grok, higgsfield, antigravity and zps-ai are keyed out of a chroma background"
         ),
     )
     parser.add_argument(

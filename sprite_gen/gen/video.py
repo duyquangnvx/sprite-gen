@@ -1306,9 +1306,6 @@ def _validate_zps_ai(request: VideoRequest) -> int:
     return seconds
 
 
-ZPS_AI_AUTH = "zps-ai CLI"
-
-
 def _zps_ai_work(out: Path) -> Path:
     return out.with_name(f".{out.name}.zps-ai")
 
@@ -1317,7 +1314,7 @@ def _zps_ai_unfinished(verb: str, stopped: zps_ai.JobUnfinished, *, out: Path) -
     made = "the clip is made and may be billed" if stopped.made else "it may still finish and be billed"
     return GenerationUnfinished(
         f"{verb}: zps-ai job {stopped.uid} {stopped.said}; {made} — {_ask_again(stopped.uid, out, PROVIDER_ZPS_AI)}",
-        verb=verb, request_id=stopped.uid, auth_source=ZPS_AI_AUTH, model=None, out=out, polls=0, polls_refused=0,
+        verb=verb, request_id=stopped.uid, auth_source=zps_ai.AUTH_SOURCE, model=None, out=out, polls=0, polls_refused=0,
         polls_unanswered=0, last_http=None, last_status=None, last_error=stopped.said,
         elapsed_seconds=stopped.elapsed_seconds, downloads=1 if stopped.made else 0,
         provider=REPORT_PROVIDER[PROVIDER_ZPS_AI])
@@ -1347,12 +1344,12 @@ def _generate_zps_ai(request: VideoRequest, *, poll_timeout: float | None = None
     image, last_frame = _resolved(request.image), _resolved(request.last_frame)
     resolution = request.resolution or zps_ai.RESOLUTION_DEFAULT
     short_side = zps_ai.SHORT_SIDE[resolution]
-    uid = zps_ai.submit(request.prompt, first=image, last=last_frame, duration=seconds, short_side=short_side,
-                        work=_zps_ai_work(out), who=verb)
+    uid = zps_ai.submit_clip(request.prompt, first=image, last=last_frame, duration=seconds, short_side=short_side,
+                             work=_zps_ai_work(out), who=verb)
     job = _zps_ai_publish(verb, uid, out, poll_timeout)
     inputs = {role: str(path) for role, path in (("image", image), ("last_frame", last_frame)) if path is not None}
     return VideoResult(
-        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=ZPS_AI_AUTH,
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=zps_ai.AUTH_SOURCE,
         elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=seconds, image=image, prompt=request.prompt,
         resolution=resolution, mode=request.mode, inputs=inputs,
         extra={"seed": job.seed, "seed_unread": job.seed_unread, "short_side": short_side}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
@@ -1364,7 +1361,7 @@ def _resume_zps_ai(uid: str, out: Path, *, poll_timeout: float | None = None) ->
     out = out.expanduser().resolve()
     job = _zps_ai_publish(verb, uid, out, poll_timeout)
     return VideoResult(
-        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=ZPS_AI_AUTH,
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source=zps_ai.AUTH_SOURCE,
         elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=None, mode=MODE_RESUME,
         extra={"seed": job.seed, "seed_unread": job.seed_unread}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
     )
