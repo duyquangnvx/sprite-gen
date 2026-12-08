@@ -32,11 +32,18 @@ class FakeCli:
         self.wait_fails: str | None = None
         self.wait_times_out = False
         self.wait_drops = False
+        self.submit_times_out = False
+        self.submit_says: str | None = None
+        self.show_times_out = False
 
     def __call__(self, argv: list[str], *, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
         args = argv[1:]
         self.calls.append(args)
         if args[:3] == ["call", "video", "/send-fl"]:
+            if self.submit_times_out:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if self.submit_says:
+                return subprocess.CompletedProcess(argv, 1, "", self.submit_says)
             prompt = next(a for a in args if a.startswith("prompt=@"))
             self.prompts.append(Path(prompt.removeprefix("prompt=@")).read_text(encoding="utf-8"))
             return subprocess.CompletedProcess(argv, 0, json.dumps({"uid": UID, "status": "queued"}), "")
@@ -51,6 +58,8 @@ class FakeCli:
             clip.write_bytes(self.clip)
             return subprocess.CompletedProcess(argv, 0, json.dumps([{"path": str(clip), "bytes": len(self.clip)}]), "")
         if args[:2] == ["jobs", "show"]:
+            if self.show_times_out:
+                raise subprocess.TimeoutExpired(argv, timeout)
             shown = ({"status": "error", "error": self.wait_fails} if self.wait_fails else
                      {"status": "processing"} if self.wait_drops else {"status": "completed", "params": {"seed": SEED}})
             return subprocess.CompletedProcess(argv, 0, json.dumps(shown), "")
@@ -187,6 +196,33 @@ def test_bytes_that_are_not_an_mp4_are_left_for_video_resume(cli, tmp_path):
     with pytest.raises(video.GenerationUnfinished, match="not an mp4"):
         video.generate_video(_request(tmp_path))
     assert not (tmp_path / "clip.mp4").exists()
+
+
+def test_a_submit_that_runs_out_of_time_says_where_to_find_a_job_it_may_have_queued(cli, tmp_path):
+    cli.submit_times_out = True
+
+    with pytest.raises(SystemExit, match="zps-ai jobs") as stopped:
+        video.generate_video(_request(tmp_path))
+    assert "video-resume --provider zps-ai" in str(stopped.value)
+
+
+def test_a_clip_downloaded_is_published_when_its_seed_cannot_be_read(cli, tmp_path):
+    cli.show_times_out = True
+
+    result = video.generate_video(_request(tmp_path))
+
+    assert (tmp_path / "clip.mp4").read_bytes() == MP4
+    assert result.extra["seed"] is None
+    assert "jobs show" in result.extra["seed_unread"]
+
+
+def test_what_zps_ai_said_is_quoted_with_keys_masked(cli, tmp_path):
+    key = "sk-" + "a1b2c3d4" * 4
+    cli.submit_says = f"error: 401 token {key} rejected"
+
+    with pytest.raises(SystemExit, match="401") as refused:
+        video.generate_video(_request(tmp_path))
+    assert key not in str(refused.value)
 
 
 def test_video_resume_downloads_the_job_and_sends_none(cli, tmp_path):
