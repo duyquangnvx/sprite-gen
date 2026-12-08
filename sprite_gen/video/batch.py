@@ -11,7 +11,8 @@ item, never the batch. The batch ends with `set.report.json` and `table.md`; an
 item that failed is listed with its stage and error, never silently dropped.
 
 `--video-provider higgsfield` (and `--video-model`) makes every clip with `sprite-gen video --provider higgsfield`;
-the side view's facing is still checked on Grok before its clip (`facing.prepare_still`), and every later stage reads
+the side view's facing is still checked on Grok before its clip (`facing.prepare_still`) unless `--facing-check skip`
+films the still as given, and every later stage reads
 the clip as it reads a Grok one. Its default model takes 4..15 s, so the set's 3 s default is refused there before
 anything is bought: give `--duration 4` or a model that takes shorter clips. `--video-provider zps-ai` makes every clip
 on ZPS's AI portal through the `zps-ai` CLI login (`sprite-gen video --provider zps-ai`); `--resolution 1080p` is
@@ -739,6 +740,7 @@ def run_item(
     spill: str = "auto",
     facing: str = "right",
     facing_fix: str = "none",
+    facing_check: str = facing_mod.CHECK_GROK,
     prepare_side: Callable[[Path], tuple[Path, dict]] | None = None,
     body_height: int | None = None,
     fit: str = "state",
@@ -773,6 +775,7 @@ def run_item(
     validate_facing(facing, facing_fix)
     if facing_fix not in facing_mod.FIXES:
         raise SystemExit("video-set: --facing-fix must be mirror or none")
+    facing_mod.validate_check(facing_check, facing_fix)
     _refuse_mirror_with_handed(facing_fix, handed)
     duration = duration_for(state, duration)
     item_dir = root / item
@@ -823,6 +826,7 @@ def run_item(
                     if not isinstance(prior, dict):
                         raise ValueError("invalid cached facing")
                     if (prior.get("requested") != facing or prior.get("fix") != facing_fix
+                            or prior.get("check", facing_mod.CHECK_GROK) != facing_check
                             or prior.get("source_sha256") != facing_mod.digest(base)):
                         raise ValueError("unverified cached facing")
             except (OSError, ValueError) as exc:
@@ -839,7 +843,8 @@ def run_item(
                     still, facing_report = prepare_side(base)
                 else:
                     still = item_dir / "facing.png"
-                    facing_report = facing_mod.prepare_still(base, still, facing=facing, fix=facing_fix)
+                    facing_report = facing_mod.prepare_still(base, still, facing=facing, fix=facing_fix,
+                                                             check=facing_check)
             # a lifetime is framed as an effect, whatever its name: on black, its centre kept. The view tells the
             # canvas whether a walk or run crosses the picture, whose still's room it reads (`canvas.gait_room`)
             canvas_report = canvas_mod.run_canvas(still, canvas_png, state=effect.STATE if lifetime else state, shape=shape, facing=facing if direction not in (VIEW_FRONT, VIEW_BACK) else "right", headroom=None, lead=None, report_path=canvas_report_path, fit=fit, view=direction)
@@ -1232,6 +1237,7 @@ def run_set(
     spill: str = "auto",
     facing: str = "right",
     facing_fix: str = "none",
+    facing_check: str = facing_mod.CHECK_GROK,
     body_height: int | None = None,
     fit: str = "state",
     decontam: str = frames_mod.DECONTAM_DEFAULT,
@@ -1272,6 +1278,7 @@ def run_set(
     validate_facing(facings[0], facing_fix)
     if facing_fix not in facing_mod.FIXES:
         raise SystemExit("video-set: --facing-fix must be mirror or none")
+    facing_mod.validate_check(facing_check, facing_fix)
     _refuse_mirror_with_handed(facing_fix, handed)
     if fit == "tight" and shape is not None:
         raise SystemExit("video-set: --fit tight picks each canvas's shape itself; drop --shape")
@@ -1322,13 +1329,14 @@ def run_set(
             with prepare_lock:
                 if (base, turned) not in prepared:
                     corrected = root / (f"side-{turned}.facing.png" if both else "side.facing.png")
-                    report = facing_mod.prepare_still(base, corrected, facing=turned, fix=facing_fix)
+                    report = facing_mod.prepare_still(base, corrected, facing=turned, fix=facing_fix,
+                                                      check=facing_check)
                     prepared[(base, turned)] = (corrected, report)
                 return prepared[(base, turned)]
         return prepare_side
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        futures = {ex.submit(run_item, item=i, direction=d, state=s, base=b, root=root, character=character, duration=duration, resolution=resolution, key=key, force=force, gap=gap, video_runner=video_runner, shape=shape, anchor=anchor, spill=spill, facing=f, facing_fix=facing_fix, prepare_side=side_preparer(f), body_height=body_height, fit=fit, decontam=decontam, walk_start=walk_start, redraw_runner=redraw_runner, still_provider=still_provider, handed=handed, body_plan=body_plan, **({"end_frame": end_frames[i]} if end_frames and i in end_frames else {}), **({"play": plays[i]} if i in plays else {}), **({"motion": motions[i]} if i in motions else {}), fill_held="off" if i in aligned_items else fill_held, out_fps=None if i in aligned_items else out_fps, air_retime=air_retime, meters_per_px=meters_per_px): i for i, d, s, f, b in items}
+        futures = {ex.submit(run_item, item=i, direction=d, state=s, base=b, root=root, character=character, duration=duration, resolution=resolution, key=key, force=force, gap=gap, video_runner=video_runner, shape=shape, anchor=anchor, spill=spill, facing=f, facing_fix=facing_fix, facing_check=facing_check, prepare_side=side_preparer(f), body_height=body_height, fit=fit, decontam=decontam, walk_start=walk_start, redraw_runner=redraw_runner, still_provider=still_provider, handed=handed, body_plan=body_plan, **({"end_frame": end_frames[i]} if end_frames and i in end_frames else {}), **({"play": plays[i]} if i in plays else {}), **({"motion": motions[i]} if i in motions else {}), fill_held="off" if i in aligned_items else fill_held, out_fps=None if i in aligned_items else out_fps, air_retime=air_retime, meters_per_px=meters_per_px): i for i, d, s, f, b in items}
         for fut in as_completed(futures):
             r = fut.result()
             results.append(r)
@@ -1374,7 +1382,7 @@ def run_set(
     # with that question, the way to answer it named as this verb's own flag, once every other item has ended.
     asked = next((codex_unavailable_question(r["asked"]["cause"], r["asked"]["reason"], flag="--still-provider")
                   for r in results if r.get("asked")), None)
-    payload = {"kind": "sprite-gen-video-set-report", "root": str(root), "states": states, "facing": facing, "facing_fix": facing_fix, "directions": list(bases), **({"handed": [vars(h) for h in handed]} if handed else {}), **({"body_plan": [vars(b) for b in body_plan]} if body_plan else {}), **({"play": play} if play else {}), **({"motion": motion} if motion else {}), "body_height": body_height, "ok": sum(1 for r in results if r.get("ok")), "failed": failed, "warnings": warnings, **({"asked": asked} if asked else {}), "items": results, "cycle_align": aligned}
+    payload = {"kind": "sprite-gen-video-set-report", "root": str(root), "states": states, "facing": facing, "facing_fix": facing_fix, "facing_check": facing_check, "directions": list(bases), **({"handed": [vars(h) for h in handed]} if handed else {}), **({"body_plan": [vars(b) for b in body_plan]} if body_plan else {}), **({"play": play} if play else {}), **({"motion": motion} if motion else {}), "body_height": body_height, "ok": sum(1 for r in results if r.get("ok")), "failed": failed, "warnings": warnings, **({"asked": asked} if asked else {}), "items": results, "cycle_align": aligned}
     atomic_write_text(root / "set.report.json", json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     print(table)
     if asked:
@@ -1439,6 +1447,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--base", action="append", default=[], help="direction=still.png (repeatable: side=..., front=..., back=...); filmed facing right,left, a side or diagonal view takes one still per facing: side@right=..., side@left=...")
     parser.add_argument("--facing", default="right", help="which way the side and diagonal views face, for both prompt and canvas: right (default), left, or right,left to film each of them both ways from a still drawn each way (no mirroring); ignored for front/back")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="side inputs: record only (none, default), or opt into mirror (refused with --handed)")
+    parser.add_argument("--facing-check", choices=facing_mod.CHECKS, default=facing_mod.CHECK_GROK, help="side inputs: ask Grok which way the still faces before its clips (grok, default), or film it as given and ask no one (skip: no Grok login needed; refused with --facing-fix mirror)")
     parser.add_argument("--handed", action="append", default=[], metavar="ITEM=SIDE [PART]", help="an asymmetric item on one of the character's own sides, e.g. 'the black smartwatch=left wrist' (repeatable): every clip prompt says where it is in its view and that it stays there")
     parser.add_argument("--body-plan", action="append", default=[], metavar="PLAN | FIGURE=PLAN", help="what the character stands on: biped (default), quadruped or legless; a scene of several figures names each, e.g. 'the man=biped' 'the horse=quadruped' (repeatable): no prompt names a part the body lacks")
     parser.add_argument("--end-frame", action="append", default=[], metavar="ITEM=PATH", help="non-loop item: terminal-pose canvas with the same size and key as the starting canvas (repeatable)")
@@ -1468,7 +1477,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--walk-start", choices=WALK_START_MODES, default="redraw", help="redraw (default): a front or back walk films from its base still redrawn mid-step (one image generation, `sprite-gen gen --ref base`, kept as walk-start.png) — from a standing still the clip model walks askew; as-given: film from the base still itself")
     parser.add_argument("--video-provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
                         help="who makes every clip (sprite-gen video --provider): grok (default), higgsfield or zps-ai; "
-                             "the side view's facing is checked on Grok either way. Higgsfield's default model takes "
+                             "the side view's facing is checked on Grok either way (--facing-check skip: not at all). Higgsfield's default model takes "
                              "4..15 s: give --duration 4 or more. zps-ai takes --resolution 720p or 480p")
     parser.add_argument("--video-model", help="the clip model for every clip (sprite-gen video --model)")
     parser.add_argument("--still-provider", help="image provider for the mid-step redraw (default: sprite-gen gen's own default; "
@@ -1505,6 +1514,7 @@ def run(**kwargs: object) -> int:
         duration=(int(kwargs["duration"]) if kwargs.get("duration") else None), resolution=str(kwargs.get("resolution") or "720p"), key=str(kwargs.get("key") or "auto"),
         concurrency=int(kwargs.get("concurrency") or 3), force=bool(kwargs.get("force")), gap=float(kwargs.get("start_gap") or START_GAP_SECONDS),
         facing=str(kwargs.get("facing") or "right"), facing_fix=str(kwargs.get("facing_fix") or "none"),
+        facing_check=str(kwargs.get("facing_check") or facing_mod.CHECK_GROK),
         shape=(str(kwargs["shape"]) if kwargs.get("shape") else None), anchor=(str(kwargs["anchor"]) if kwargs.get("anchor") else None), spill=str(kwargs.get("spill") or "auto"),
         body_height=(int(kwargs["body_height"]) if kwargs.get("body_height") else None), fit=str(kwargs.get("fit") or "state"),
         decontam=str(kwargs.get("decontam") or frames_mod.DECONTAM_DEFAULT), align_cycles=str(kwargs.get("align_cycles") or "auto"),
