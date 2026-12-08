@@ -29,8 +29,9 @@ KIND = "sprite-gen-capabilities"
 # and `logo` reach OpenAI by `--provider openai`, xAI by `--provider grok` and Higgsfield's API by `--provider
 # higgsfield` on its key (codex, `agy` and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
 # reaches xAI by its reroll and in-between buttons (codex or grok); `video` and `video-resume` reach xAI, or
-# Higgsfield by `--provider higgsfield`; `video-set` makes each clip with `video` (`--video-provider`) and checks a
-# side view's facing on Grok. `video-extend` and `video-edit` are Grok's alone.
+# Higgsfield by `--provider higgsfield` (`--provider zps-ai` runs the `zps-ai` CLI login and reaches no address here);
+# `video-set` makes each clip with `video` (`--video-provider`) and checks a side view's facing on Grok. `video-extend`
+# and `video-edit` are Grok's alone.
 PROVIDER_CALLS: dict[str, tuple[str, ...]] = {
     "gen": (address.OPENAI, address.XAI, address.HIGGSFIELD),
     "gen-set": (address.OPENAI, address.XAI, address.HIGGSFIELD),

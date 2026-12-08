@@ -47,6 +47,12 @@ takes them — anything else is refused before the clip is bought. The default m
 `ftyp`-checked file in the same report, so `video-frames`, `video-loop` and `video-cycle-align` read it as any clip.
 `video-extend` and `video-edit` stay Grok's (`--provider higgsfield` is refused there), and so does the
 `--direction side` facing check, which asks Grok about the still before the clip.
+
+`--provider zps-ai` makes the clip of `video` and downloads it again in `video-resume` on ZPS's AI portal, through
+the user's own `zps-ai` CLI login (`zps_ai`): MiniMax-H3's first/last-frame job, `--image` the first frame and
+`--last-frame` the last, the prompt sent in the model's FL format. It takes `--duration` (1..15 s, default 5) and
+`--resolution` 720p (the model's own 768 short side) or 480p; a reference, a model, an aspect ratio, audio, 1080p and
+`--direction side` (a facing check on Grok) are refused before anything is sent. Extension and editing stay Grok's.
 """
 
 from __future__ import annotations
@@ -70,9 +76,10 @@ from typing import Any, Callable
 
 from sprite_gen.spec.runio import atomic_write_text, refuse_overlap
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
-from . import address, higgsfield, prompt_parts, refusal, retry
+from . import address, higgsfield, prompt_parts, refusal, retry, zps_ai
 from . import handedness as handed_mod
-from .base import PROVIDER_ANTIGRAVITY, PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
+from .base import (PROVIDER_ANTIGRAVITY, PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_ZPS_AI, announce_api_billing,
+                   print_json)
 from .facing import FACINGS, validate as validate_facing
 from sprite_gen.video import facing as facing_mod
 from .xai import (
@@ -85,8 +92,8 @@ from sprite_gen.util.console import utf8_streams
 
 DEFAULT_MODEL = "grok-imagine-video-1.5"
 # Who makes the clip: `--provider`, grok unless named. The report names it by these words.
-VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD)
-REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield"}
+VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_ZPS_AI)
+REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield", PROVIDER_ZPS_AI: "zps-ai"}
 # An image provider (`gen`) someone may name for a clip, and what it is told.
 ANTIGRAVITY_NO_CLIPS = ("the Antigravity CLI makes and edits pictures only and has no video tool; make the clip with "
                         f"{' or '.join(VIDEO_PROVIDERS)}")
@@ -891,6 +898,8 @@ def generate_video(
     Raises SystemExit on any failure."""
     if request.provider == PROVIDER_HIGGSFIELD:
         return _generate_higgsfield(request, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    if request.provider == PROVIDER_ZPS_AI:
+        return _generate_zps_ai(request, poll_timeout=poll_timeout)
     _only_grok_from_here("video", request.provider)
     # Late-bound so a test that monkeypatches the module-level transport never
     # reaches the network through a default captured at definition time.
@@ -1130,6 +1139,8 @@ def resume_video(
         )
     if request.provider == PROVIDER_HIGGSFIELD:
         return _resume_higgsfield(request_id, request.out, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    if request.provider == PROVIDER_ZPS_AI:
+        return _resume_zps_ai(request_id, request.out, poll_timeout=poll_timeout)
     _only_grok_from_here("video-resume", request.provider)
     credential = credential or resolve_credential()
     out = request.out.expanduser().resolve()
@@ -1265,6 +1276,92 @@ def _resume_higgsfield(request_id: str, out: Path, *, credential: Any = None,
     )
 
 
+def _validate_zps_ai(request: VideoRequest) -> int:
+    """What `video` checks before zps-ai is sent anything; the clip's seconds."""
+    verb = "video --provider zps-ai"
+    if request.direction == handed_mod.VIEW_SIDE:
+        raise SystemExit(f"{verb}: --direction side checks the still's facing on Grok before the clip, and zps-ai calls "
+                         "no Grok; check the still first (`sprite-gen gen --direction side`, or `video-set`, which "
+                         "checks it on Grok) and drop --direction")
+    refused = [(request.reference_images, "--reference (a first/last-frame job takes no reference)"),
+               (request.model, "--model (the portal runs one model)"),
+               (request.aspect_ratio, "--aspect-ratio (the clip takes the first picture's ratio)"),
+               (request.generate_audio, "--audio (sprite-gen asks for no sound)")]
+    for given, flag in refused:
+        if given:
+            raise SystemExit(f"{verb}: {flag} is not taken")
+    if request.resolution not in (None, *zps_ai.SHORT_SIDE):
+        raise SystemExit(f"{verb}: --resolution must be {' or '.join(zps_ai.SHORT_SIDE)} (768 or 480 px short side), "
+                         f"not {request.resolution!r}")
+    seconds = zps_ai.DURATION_DEFAULT if request.duration is None else request.duration
+    if not zps_ai.DURATION_MIN <= seconds <= zps_ai.DURATION_MAX:
+        raise SystemExit(f"{verb}: --duration must be {zps_ai.DURATION_MIN}..{zps_ai.DURATION_MAX} seconds, got {seconds}")
+    if not request.prompt.strip():
+        raise SystemExit("video: empty prompt; pass --prompt or --prompt-file")
+    if request.image is None and request.last_frame is None:
+        raise SystemExit(f"{verb}: nothing to animate — pass --image and/or --last-frame")
+    for flag, path in (("--image", request.image), ("--last-frame", request.last_frame)):
+        if path is not None:
+            _require_still(path, flag)
+    return seconds
+
+
+def _zps_ai_unfinished(verb: str, stopped: zps_ai.JobUnfinished, *, out: Path) -> GenerationUnfinished:
+    made = "the clip is made and may be billed" if stopped.made else "it may still finish and be billed"
+    return GenerationUnfinished(
+        f"{verb}: zps-ai job {stopped.uid} {stopped.said}; {made} — {_ask_again(stopped.uid, out, PROVIDER_ZPS_AI)}",
+        verb=verb, request_id=stopped.uid, auth_source="zps-ai CLI", model=None, out=out, polls=0, polls_refused=0,
+        polls_unanswered=0, last_http=None, last_status=None, last_error=stopped.said,
+        elapsed_seconds=stopped.elapsed_seconds, downloads=1 if stopped.made else 0,
+        provider=REPORT_PROVIDER[PROVIDER_ZPS_AI])
+
+
+def _zps_ai_publish(verb: str, uid: str, out: Path, poll_timeout: float | None) -> zps_ai.Job:
+    """Wait for job `uid`, publish its clip at `out` when it is an mp4, and clear the working folder."""
+    work = out.with_name(f".{out.name}.zps-ai")
+    try:
+        job = zps_ai.wait(uid, work=work, timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout,
+                          who=verb)
+    except zps_ai.JobUnfinished as stopped:
+        raise _zps_ai_unfinished(verb, stopped, out=out) from None
+    if not _is_mp4(job.data):
+        raise _zps_ai_unfinished(verb, zps_ai.JobUnfinished(
+            uid, f"finished, but its download brought {len(job.data)} bytes that are not an mp4 (no ftyp box)",
+            made=True, elapsed_seconds=job.elapsed_seconds), out=out)
+    _publish_clip(job.data, out)
+    shutil.rmtree(work, ignore_errors=True)
+    return job
+
+
+def _generate_zps_ai(request: VideoRequest, *, poll_timeout: float | None = None) -> VideoResult:
+    verb = "video"
+    seconds = _validate_zps_ai(request)
+    out = request.out.expanduser().resolve()
+    image, last_frame = _resolved(request.image), _resolved(request.last_frame)
+    short_side = zps_ai.SHORT_SIDE[request.resolution or "720p"]
+    uid = zps_ai.submit(request.prompt, first=image, last=last_frame, duration=seconds, short_side=short_side,
+                        work=out.with_name(f".{out.name}.zps-ai"), who=verb)
+    job = _zps_ai_publish(verb, uid, out, poll_timeout)
+    inputs = {role: str(path) for role, path in (("image", image), ("last_frame", last_frame)) if path is not None}
+    return VideoResult(
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source="zps-ai CLI",
+        elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=seconds, image=image, prompt=request.prompt,
+        resolution=request.resolution or "720p", mode=request.mode, inputs=inputs,
+        extra={"seed": job.seed, "short_side": short_side}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
+    )
+
+
+def _resume_zps_ai(uid: str, out: Path, *, poll_timeout: float | None = None) -> VideoResult:
+    verb = "video-resume"
+    out = out.expanduser().resolve()
+    job = _zps_ai_publish(verb, uid, out, poll_timeout)
+    return VideoResult(
+        out=out, bytes=len(job.data), model=None, request_id=uid, auth_source="zps-ai CLI",
+        elapsed_seconds=job.elapsed_seconds, polls=0, duration_requested=None, mode=MODE_RESUME,
+        extra={"seed": job.seed}, provider=REPORT_PROVIDER[PROVIDER_ZPS_AI],
+    )
+
+
 def _add_prompt_and_report(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--prompt")
     parser.add_argument("--prompt-file", type=Path)
@@ -1287,7 +1384,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     _add_provider(parser, f"who makes the clip: grok (default, {DEFAULT_MODEL}) or higgsfield (the `higgsfield` CLI "
                           f"login, else HF_API_KEY_ID/HF_API_KEY_SECRET billed per call; default model "
                           f"{higgsfield.DEFAULT_VIDEO_MODEL}). On higgsfield every flag below goes only to a model "
-                          "that takes it, and is refused otherwise")
+                          "that takes it, and is refused otherwise. zps-ai: MiniMax-H3 on ZPS's AI portal through "
+                          "the `zps-ai` CLI login; --image and --last-frame, --duration 1..15 (default 5), "
+                          "--resolution 720p or 480p")
     parser.add_argument("--direction", choices=handed_mod.VIEWS, help="sprite view; side opts into facing inspection before video generation")
     parser.add_argument("--facing", choices=FACINGS, default="right", help="with --direction side: required direction (default right)")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --direction side: record only (none, default), or opt into mirror")
@@ -1314,7 +1413,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     audio.add_argument("--no-audio", dest="generate_audio", action="store_false", help="silent clip")
 
 
-GROK_ONLY = "grok only: sprite-gen extends and edits clips on Grok Imagine; higgsfield is refused"
+GROK_ONLY = "grok only: sprite-gen extends and edits clips on Grok Imagine; another provider is refused"
 
 
 def add_extend_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1335,7 +1434,7 @@ def add_edit_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def add_resume_arguments(parser: argparse.ArgumentParser) -> None:
-    _add_provider(parser, "who took the request: grok (default) or higgsfield, as the unfinished run's line names it")
+    _add_provider(parser, "who took the request: grok (default), higgsfield or zps-ai, as the unfinished run's line names it")
     parser.add_argument("--request-id", required=True,
                         help="the request_id an unfinished video / video-extend / video-edit / video-resume run named")
     parser.add_argument("--out", required=True, type=Path, help="destination .mp4")

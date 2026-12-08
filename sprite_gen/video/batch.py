@@ -13,7 +13,9 @@ item that failed is listed with its stage and error, never silently dropped.
 `--video-provider higgsfield` (and `--video-model`) makes every clip with `sprite-gen video --provider higgsfield`;
 the side view's facing is still checked on Grok before its clip (`facing.prepare_still`), and every later stage reads
 the clip as it reads a Grok one. Its default model takes 4..15 s, so the set's 3 s default is refused there before
-anything is bought: give `--duration 4` or a model that takes shorter clips.
+anything is bought: give `--duration 4` or a model that takes shorter clips. `--video-provider zps-ai` makes every clip
+on ZPS's AI portal through the `zps-ai` CLI login (`sprite-gen video --provider zps-ai`); `--resolution 1080p` is
+refused there by each clip.
 """
 
 from __future__ import annotations
@@ -1465,9 +1467,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--decontam", choices=frames_mod.DECONTAM_MODES, default=frames_mod.DECONTAM_DEFAULT, help="passed to video-frames: auto (default) re-explains key-tinted edges with the subject's own colours where it applies; palette demands it; off keeps the matte as it is")
     parser.add_argument("--walk-start", choices=WALK_START_MODES, default="redraw", help="redraw (default): a front or back walk films from its base still redrawn mid-step (one image generation, `sprite-gen gen --ref base`, kept as walk-start.png) — from a standing still the clip model walks askew; as-given: film from the base still itself")
     parser.add_argument("--video-provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
-                        help="who makes every clip (sprite-gen video --provider): grok (default) or higgsfield; the side "
-                             "view's facing is checked on Grok either way. Higgsfield's default model takes 4..15 s: "
-                             "give --duration 4 or more")
+                        help="who makes every clip (sprite-gen video --provider): grok (default), higgsfield or zps-ai; "
+                             "the side view's facing is checked on Grok either way. Higgsfield's default model takes "
+                             "4..15 s: give --duration 4 or more. zps-ai takes --resolution 720p or 480p")
     parser.add_argument("--video-model", help="the clip model for every clip (sprite-gen video --model)")
     parser.add_argument("--still-provider", help="image provider for the mid-step redraw (default: sprite-gen gen's own default; "
                         "a codex that cannot run there asks, and the set stops with the question)")
